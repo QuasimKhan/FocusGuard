@@ -168,8 +168,14 @@ fun FocusDashboard(
     }
 
     fun applyMasterToggle(requestedActive: Boolean) {
-        masterActive = requestedActive
-        FocusPrefs.setMasterActive(context, requestedActive)
+        val accepted = FocusPrefs.setMasterActive(context, requestedActive)
+        masterActive = FocusPrefs.isMasterActive(context)
+        if (!accepted) {
+            toggleFeedbackText = "Protection stays on until the active lock ends."
+            toggleFeedbackIsPositive = false
+            toggleFeedbackTick++
+            return
+        }
         FocusAccessibilityService.requestMasterStateRefresh()
         if (requestedActive) {
             val vpnConfigured = FocusPrefs.isVpnEnabled(context)

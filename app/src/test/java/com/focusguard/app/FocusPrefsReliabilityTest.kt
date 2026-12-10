@@ -79,19 +79,50 @@ class FocusPrefsReliabilityTest {
     }
 
     @Test
-    fun masterCanBeTurnedOffDuringLockWithoutClearingLockState() {
+    fun masterCannotBeTurnedOffDuringStrictLockOrCooldown() {
         FocusPrefs.engageStrictLock(context, cooldownMinutes = 15)
 
-        FocusPrefs.setMasterActive(context, false)
+        assertFalse(FocusPrefs.setMasterActive(context, false))
 
-        assertFalse(FocusPrefs.isMasterActive(context))
-        assertFalse(FocusPrefs.isEnforcementActive(context))
-        assertTrue(FocusPrefs.isProtectionLocked(context))
-
-        FocusPrefs.setMasterActive(context, true)
-
+        assertTrue(FocusPrefs.isMasterActive(context))
         assertTrue(FocusPrefs.isEnforcementActive(context))
         assertTrue(FocusPrefs.isProtectionLocked(context))
+
+        FocusPrefs.requestUnlock(context)
+        assertTrue(FocusPrefs.isProtectionLocked(context))
+        assertFalse(FocusPrefs.setMasterActive(context, false))
+    }
+
+    @Test
+    fun masterCanBeTurnedOffAfterStrictLockCooldownReachesZero() {
+        FocusPrefs.engageStrictLock(context, cooldownMinutes = 0)
+        FocusPrefs.requestUnlock(context)
+
+        assertFalse(FocusPrefs.isProtectionLocked(context))
+        assertTrue(FocusPrefs.setMasterActive(context, false))
+        assertFalse(FocusPrefs.isMasterActive(context))
+        assertFalse(FocusPrefs.isProtectionLocked(context))
+    }
+
+    @Test
+    fun masterCannotBeTurnedOffDuringPomodoroOrScheduledStudyLock() {
+        FocusPrefs.startPomodoro(context, minutes = 1)
+
+        assertFalse(FocusPrefs.setMasterActive(context, false))
+        assertTrue(FocusPrefs.isMasterActive(context))
+
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMinutes(2))
+        assertFalse(FocusPrefs.isProtectionLocked(context))
+        assertTrue(FocusPrefs.setMasterActive(context, false))
+
+        assertTrue(FocusPrefs.setMasterActive(context, true))
+        FocusPrefs.setScheduleTimeMinutes(context, isStart = true, minutes = 0)
+        FocusPrefs.setScheduleTimeMinutes(context, isStart = false, minutes = 0)
+        FocusPrefs.setScheduleEnabled(context, true)
+
+        assertTrue(FocusPrefs.isProtectionLocked(context))
+        assertFalse(FocusPrefs.setMasterActive(context, false))
+        assertTrue(FocusPrefs.isMasterActive(context))
     }
 
     @Test

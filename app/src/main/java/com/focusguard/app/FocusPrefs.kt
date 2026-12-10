@@ -65,8 +65,10 @@ object FocusPrefs {
     fun isMasterActive(context: Context): Boolean =
             prefs(context).getBoolean(KEY_MASTER_ACTIVE, true)
 
-    fun setMasterActive(context: Context, active: Boolean) {
+    fun setMasterActive(context: Context, active: Boolean): Boolean {
+        if (!active && isMasterActive(context) && isProtectionLocked(context)) return false
         prefs(context).edit().putBoolean(KEY_MASTER_ACTIVE, active).apply()
+        return true
     }
 
     fun isEnforcementActive(context: Context): Boolean =
