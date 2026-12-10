@@ -9,6 +9,7 @@ class ForegroundEventGateTest {
         root: String? = "com.whatsapp",
         focused: String? = "com.whatsapp",
         active: String? = "com.whatsapp",
+        masterActive: Boolean = true,
         state: Boolean = true,
         content: Boolean = false,
         boundary: Boolean = false
@@ -18,6 +19,7 @@ class ForegroundEventGateTest {
         focusedWindowPackage = focused,
         activeWindowPackage = active,
         focusGuardPackage = "com.focusguard.app",
+        masterActive = masterActive,
         isWindowStateChange = state,
         isWindowContentChange = content,
         isBoundaryRecheck = boundary
@@ -43,9 +45,69 @@ class ForegroundEventGateTest {
         assertEquals(false, accepts(state = false, content = false))
     }
 
+    @Test fun masterOffRejectsForegroundEventsBeforeFeatureRules() {
+        assertEquals(false, accepts(masterActive = false))
+        assertEquals(false, accepts(masterActive = false, state = false, content = true))
+        assertEquals(false, accepts(masterActive = false, state = false, content = false, boundary = true))
+    }
+
     @Test fun boundaryRecheckRequiresMatchingForegroundWindowEvidence() {
         assertEquals(true, accepts(event = null, state = false, content = false, boundary = true))
         assertEquals(false, accepts(event = null, focused = null, active = null, state = false, content = false, boundary = true))
+    }
+
+    @Test fun allowlistedAppIsExemptOnlyWithMatchingForegroundEvidence() {
+        val allowlisted = setOf("cris.org.in.prs.ima")
+        assertEquals(
+            ForegroundEventGate.AllowlistedAppStatus.CONFIRMED,
+            ForegroundEventGate.allowlistedAppStatus(
+                eventPackage = "cris.org.in.prs.ima",
+                focusedWindowPackage = "cris.org.in.prs.ima",
+                activeWindowPackage = "cris.org.in.prs.ima",
+                allowlistedPackages = allowlisted,
+                focusGuardPackage = "com.focusguard.app"
+            )
+        )
+        assertEquals(
+            ForegroundEventGate.AllowlistedAppStatus.UNCONFIRMED,
+            ForegroundEventGate.allowlistedAppStatus(
+                eventPackage = "cris.org.in.prs.ima",
+                focusedWindowPackage = "com.android.launcher",
+                activeWindowPackage = "com.android.launcher",
+                allowlistedPackages = allowlisted,
+                focusGuardPackage = "com.focusguard.app"
+            )
+        )
+        assertEquals(
+            ForegroundEventGate.AllowlistedAppStatus.UNCONFIRMED,
+            ForegroundEventGate.allowlistedAppStatus(
+                eventPackage = "cris.org.in.prs.ima",
+                focusedWindowPackage = null,
+                activeWindowPackage = null,
+                allowlistedPackages = allowlisted,
+                focusGuardPackage = "com.focusguard.app"
+            )
+        )
+        assertEquals(
+            ForegroundEventGate.AllowlistedAppStatus.CONFIRMED,
+            ForegroundEventGate.allowlistedAppStatus(
+                eventPackage = "com.example.other",
+                focusedWindowPackage = "cris.org.in.prs.ima",
+                activeWindowPackage = "cris.org.in.prs.ima",
+                allowlistedPackages = allowlisted,
+                focusGuardPackage = "com.focusguard.app"
+            )
+        )
+        assertEquals(
+            ForegroundEventGate.AllowlistedAppStatus.NOT_ALLOWLISTED,
+            ForegroundEventGate.allowlistedAppStatus(
+                eventPackage = "com.example.other",
+                focusedWindowPackage = "com.example.other",
+                activeWindowPackage = "com.example.other",
+                allowlistedPackages = allowlisted,
+                focusGuardPackage = "com.focusguard.app"
+            )
+        )
     }
 
     @Test fun whatsappBackgroundAndContentEventsCannotTriggerItsHardBlock() {

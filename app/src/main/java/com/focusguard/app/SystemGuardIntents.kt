@@ -1,5 +1,7 @@
 package com.focusguard.app
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,13 +10,84 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
 
 object SystemGuardIntents {
+
+    fun isAccessibilityEnabledInSystem(context: Context): Boolean {
+        if (FocusAccessibilityService.isConnected) return true
+        val expectedComponent = ComponentName(context, FocusAccessibilityService::class.java)
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+        val enabledInManager = am?.getEnabledAccessibilityServiceList(
+            AccessibilityServiceInfo.FEEDBACK_ALL_MASK
+        )?.any { info ->
+            val serviceInfo = info.resolveInfo?.serviceInfo ?: return@any false
+            serviceInfo.packageName == context.packageName &&
+                serviceInfo.name == FocusAccessibilityService::class.java.name
+        } == true
+        if (enabledInManager) return true
+
+        val enabledSetting = runCatching {
+            Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            )
+        }.getOrNull().orEmpty()
+        if (enabledSetting.isBlank()) return false
+
+        val full = expectedComponent.flattenToString()
+        val short = expectedComponent.flattenToShortString()
+        return enabledSetting.split(':').any { entry ->
+            entry.equals(full, ignoreCase = true) || entry.equals(short, ignoreCase = true)
+        }
+    }
 
     fun isBatteryUnrestricted(context: Context): Boolean {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
         return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
+
+    fun openAccessibilitySettings(context: Context): Boolean =
+        safeStartActivity(
+            context,
+            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+            fallbackIntent = Intent(Settings.ACTION_SETTINGS)
+        )
+
+    fun openNotificationSettings(context: Context): Boolean {
+        val appNotifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+        return safeStartActivity(
+            context,
+            appNotifIntent,
+            fallbackIntent = appInfoIntent(context)
+        )
+    }
+
+    fun openExactAlarmSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val alarmIntent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+            data = Uri.parse("package:${context.packageName}")
+        }
+        return safeStartActivity(context, alarmIntent, fallbackIntent = appInfoIntent(context))
+    }
+
+    fun openDeviceAdminPrompt(context: Context, explanation: String): Boolean {
+        val adminComponent = ComponentName(context, FocusDeviceAdminReceiver::class.java)
+        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
+            putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, explanation)
+        }
+        return safeStartActivity(context, intent, fallbackIntent = Intent(Settings.ACTION_SECURITY_SETTINGS))
+    }
+
+    fun openVpnSettings(context: Context): Boolean =
+        safeStartActivity(
+            context,
+            Intent(Settings.ACTION_VPN_SETTINGS),
+            fallbackIntent = Intent(Settings.ACTION_WIRELESS_SETTINGS)
+        )
 
     fun openUnrestrictedBatterySettings(context: Context) {
         val pkgUri = Uri.parse("package:${context.packageName}")
@@ -22,22 +95,15 @@ object SystemGuardIntents {
                 Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-        try {
-            if (directPrompt.resolveActivity(context.packageManager) != null) {
-                context.startActivity(directPrompt)
-                return
-            }
-        } catch (_: Exception) {}
+        if (safeStartActivity(context, directPrompt, fallbackIntent = null)) return
 
-        try {
-            context.startActivity(
-                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
+        if (safeStartActivity(
+                context,
+                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                fallbackIntent = appInfoIntent(context)
             )
-        } catch (_: Exception) {
-            openAppInfo(context)
-        }
+        ) return
+        openAppInfo(context)
     }
 
     fun supportsOemAutoStart(context: Context): Boolean {
@@ -65,15 +131,42 @@ object SystemGuardIntents {
     }
 
     fun openAppInfo(context: Context) {
+        safeStartActivity(context, appInfoIntent(context), fallbackIntent = Intent(Settings.ACTION_SETTINGS))
+    }
+
+    private fun appInfoIntent(context: Context): Intent =
+        Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        )
+
+    internal fun safeStartActivity(
+        context: Context,
+        intent: Intent,
+        fallbackIntent: Intent? = appInfoIntent(context)
+    ): Boolean {
+        val prepared = Intent(intent).apply {
+            if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
         try {
-            context.startActivity(
-                    Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.parse("package:${context.packageName}")
-                            )
-                            .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-            )
+            if (prepared.resolveActivity(context.packageManager) != null) {
+                context.startActivity(prepared)
+                return true
+            }
         } catch (_: Exception) {}
+
+        if (fallbackIntent != null) {
+            val fallbackPrepared = Intent(fallbackIntent).apply {
+                if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                if (fallbackPrepared.resolveActivity(context.packageManager) != null) {
+                    context.startActivity(fallbackPrepared)
+                    return true
+                }
+            } catch (_: Exception) {}
+        }
+        return false
     }
 
     private fun getOemAutoStartIntents(): List<Intent> {

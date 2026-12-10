@@ -82,31 +82,31 @@ object FocusNotifier {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val nudgeChannel = NotificationChannel(
             CHANNEL_NUDGE_ID,
-            "Comic Focus Nudges",
+            "Friendly Focus Reminders",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Witty reminders when spending too much time on distracting apps"
+            description = "Friendly reminders when you spend too long on distracting apps"
         }
         val updateChannel = NotificationChannel(
             CHANNEL_UPDATE_ID,
             "App Updates",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Notifications when a new FocusGuard release is published on GitHub"
+            description = "Alerts when a newer version of FocusGuard is ready"
         }
         val scheduleChannel = NotificationChannel(
             CHANNEL_SCHEDULE_ID,
-            "Daily Auto-Lock",
+            "Daily Study Hours",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Start and end alerts for the Daily Auto-Lock Window"
+            description = "Alerts when your Daily Study Hours start or finish"
         }
         val blockChannel = NotificationChannel(
             CHANNEL_BLOCK_ID,
-            "App Block Alerts",
+            "Blocked App Alerts",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Alerts when a selected app is blocked by an active focus rule"
+            description = "Alerts when a distracting app is paused by your focus rules"
         }
         manager.createNotificationChannel(nudgeChannel)
         manager.createNotificationChannel(updateChannel)
@@ -157,7 +157,7 @@ object FocusNotifier {
             context = context,
             channelId = CHANNEL_SCHEDULE_ID,
             notifId = NOTIF_ID_SCHEDULE,
-            title = if (starting) "Daily Auto-Lock started" else "Daily Auto-Lock ended",
+            title = if (starting) "Daily Study Hours started" else "Daily Study Hours finished",
             body = body,
             customIntent = null
         )
@@ -170,10 +170,10 @@ object FocusNotifier {
             context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(packageName, 0)).toString()
         }.getOrDefault(packageName)
         val reasonText = when (reason) {
-            LockReason.DAILY_AUTO_LOCK -> "Daily Auto-Lock Window active"
-            LockReason.GLOBAL_BLOCK -> "Your app block is active"
-            LockReason.MINDFUL_PAUSE -> "Take a short mindful pause"
-            LockReason.NONE -> "Your focus rule is active"
+            LockReason.DAILY_AUTO_LOCK -> "Daily Study Hours are active"
+            LockReason.GLOBAL_BLOCK -> "You blocked this app to stay focused"
+            LockReason.MINDFUL_PAUSE -> "Take a short pause first"
+            LockReason.NONE -> "Your focus protection is active"
         }
         val body = "${FocusNotificationCopy.appBlocked.random()} $reasonText."
         postNotification(

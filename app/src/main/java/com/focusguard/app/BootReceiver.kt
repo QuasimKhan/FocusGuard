@@ -9,8 +9,16 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
             FocusPrefs.onDeviceReboot(context)
-            if (FocusPrefs.isVpnEnabled(context) && VpnService.prepare(context) == null) {
-                context.startForegroundService(Intent(context, DnsVpnService::class.java))
+            val authorizationGranted = runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
+            if (VpnStartupPolicy.shouldStart(
+                    masterActive = FocusPrefs.isMasterActive(context),
+                    vpnConfigured = FocusPrefs.isVpnEnabled(context),
+                    authorizationGranted = authorizationGranted
+                )
+            ) {
+                runCatching {
+                    context.startForegroundService(Intent(context, DnsVpnService::class.java))
+                }
             }
         }
         when (intent.action) {

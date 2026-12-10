@@ -1,6 +1,7 @@
 package com.focusguard.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDateTime
@@ -20,7 +21,8 @@ class LockPolicyTest {
         start: Int = 18 * 60 + 37,
         end: Int = 21 * 60 + 12,
         pass: Boolean = false,
-        timeZone: ZoneId = ZoneId.of("UTC")
+        timeZone: ZoneId = ZoneId.of("UTC"),
+        builtInPackageExempt: Boolean = false
     ) = LockPolicyInput(
         packageName = packageName,
         now = LocalDateTime.parse(now),
@@ -32,20 +34,65 @@ class LockPolicyTest {
         scheduleStartMinute = start,
         scheduleEndMinute = end,
         temporaryPassActive = pass,
-        timeZone = timeZone
+        timeZone = timeZone,
+        builtInPackageExempt = builtInPackageExempt
     )
 
     @Test fun inactiveEnforcementAllows() {
         assertEquals(LockAction.ALLOW, LockPolicy.evaluate(input(masterActive = false)).action)
     }
 
-    @Test fun protectionLockKeepsEnforcementActiveWhenMasterIsOff() {
-        assertEquals(LockAction.BLOCK, LockPolicy.evaluate(input(masterActive = false, protectionLocked = true)).action)
+    @Test fun masterOffOverridesProtectionLockScheduleAndGlobalBlock() {
+        val lockedSchedule = LockPolicy.evaluate(
+            input(masterActive = false, protectionLocked = true)
+        )
+        val globalBlock = LockPolicy.evaluate(
+            input(
+                masterActive = false,
+                protectionLocked = true,
+                mode = FocusPrefs.APP_MODE_BLOCKED,
+                scheduleEnabled = false
+            )
+        )
+
+        assertEquals(LockAction.ALLOW, lockedSchedule.action)
+        assertEquals(LockReason.NONE, lockedSchedule.reason)
+        assertFalse(
+            InterventionOverlayRules.shouldRestoreIntervention(
+                packageName,
+                packageName,
+                lockedSchedule
+            )
+        )
+        assertEquals(LockAction.ALLOW, globalBlock.action)
+        assertEquals(LockReason.NONE, globalBlock.reason)
     }
 
     @Test fun globalBlockIsIndependentOfSchedule() {
         val result = LockPolicy.evaluate(input(now = "2026-11-17T23:00:00", mode = FocusPrefs.APP_MODE_BLOCKED))
         assertEquals(LockReason.GLOBAL_BLOCK, result.reason)
+    }
+
+    @Test fun builtInAllowlistBypassesLocksOnlyForExactPackage() {
+        val irctcPackage = "cris.org.in.prs.ima"
+        val allowlisted = LockPolicy.evaluate(
+            input(mode = FocusPrefs.APP_MODE_BLOCKED).copy(
+                packageName = irctcPackage,
+                builtInPackageExempt = BuiltInCompatibilityPackages.contains(irctcPackage)
+            )
+        )
+        val lookalike = "$irctcPackage.unlisted"
+        val unlisted = LockPolicy.evaluate(
+            input(mode = FocusPrefs.APP_MODE_BLOCKED).copy(
+                packageName = lookalike,
+                builtInPackageExempt = BuiltInCompatibilityPackages.contains(lookalike)
+            )
+        )
+
+        assertEquals(LockAction.ALLOW, allowlisted.action)
+        assertEquals(LockReason.NONE, allowlisted.reason)
+        assertEquals(LockAction.BLOCK, unlisted.action)
+        assertEquals(LockReason.GLOBAL_BLOCK, unlisted.reason)
     }
 
     @Test fun removingScheduleMembershipLeavesGlobalPauseOrBlockInEffect() {

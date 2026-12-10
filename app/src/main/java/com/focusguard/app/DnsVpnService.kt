@@ -18,21 +18,43 @@ class DnsVpnService : VpnService() {
 
     companion object {
         const val ACTION_STOP = "com.focusguard.app.STOP_VPN"
+        const val ACTION_MASTER_PAUSE = "com.focusguard.app.MASTER_PAUSE_VPN"
         private const val CHANNEL_ID = "focusguard_vpn_channel"
         private const val NOTIF_ID = 101
         private const val UPSTREAM_DNS = "1.1.1.1"
+
+        @Volatile
+        var isTunnelActive: Boolean = false
+            private set
     }
 
     private var vpnInterface: ParcelFileDescriptor? = null
     private var workerThread: Thread? = null
     private var pool: ExecutorService? = null
+    private val upstreamAddress: InetAddress by lazy { InetAddress.getByName(UPSTREAM_DNS) }
 
     @Volatile
     private var running = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopVpn()
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopVpn(userRequested = true)
+                return START_NOT_STICKY
+            }
+            ACTION_MASTER_PAUSE -> {
+                stopVpn(userRequested = false)
+                return START_NOT_STICKY
+            }
+        }
+        val authorizationGranted = runCatching { VpnService.prepare(this) == null }.getOrDefault(false)
+        if (!VpnStartupPolicy.shouldStart(
+                masterActive = FocusPrefs.isMasterActive(this),
+                vpnConfigured = FocusPrefs.isVpnEnabled(this),
+                authorizationGranted = authorizationGranted
+            )
+        ) {
+            stopVpn(userRequested = false)
             return START_NOT_STICKY
         }
         startVpn()
@@ -77,10 +99,23 @@ class DnsVpnService : VpnService() {
         } catch (_: Exception) {
         }
 
-        vpnInterface = builder.establish() ?: return
+        val established = runCatching { builder.establish() }.getOrNull()
+        finishStartWithInterface(established)
+    }
+
+    internal fun finishStartWithInterface(established: ParcelFileDescriptor?) {
+        if (established == null) {
+            isTunnelActive = false
+            running = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return
+        }
+        vpnInterface = established
         FocusPrefs.setVpnEnabled(this, true)
         running = true
-        pool = Executors.newCachedThreadPool()
+        isTunnelActive = true
+        pool = Executors.newFixedThreadPool(8)
 
         workerThread = Thread {
             runPacketLoop()
@@ -215,8 +250,7 @@ class DnsVpnService : VpnService() {
             protect(socket)
             socket.soTimeout = 3000
 
-            val upstreamAddr = InetAddress.getByName(UPSTREAM_DNS)
-            socket.send(DatagramPacket(origPacket, dnsOffset, dnsLength, upstreamAddr, 53))
+            socket.send(DatagramPacket(origPacket, dnsOffset, dnsLength, upstreamAddress, 53))
 
             val respBuf = ByteArray(1500)
             val inPkt = DatagramPacket(respBuf, respBuf.size)
@@ -370,41 +404,47 @@ class DnsVpnService : VpnService() {
         val manager = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "FocusGuard DNS Shield",
+            "Website Blocker",
             NotificationManager.IMPORTANCE_LOW
         )
         manager.createNotificationChannel(channel)
 
         val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("FocusGuard Web Shield Active")
-            .setContentText("Blocking adult & distraction domains (IPv4 + IPv6)")
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("FocusGuard Website Blocker Active")
+            .setContentText("Filtering distracting and adult websites on this device")
+            .setSmallIcon(R.drawable.ic_stat_focusguard)
             .setOngoing(true)
             .build()
 
         startForeground(NOTIF_ID, notification)
     }
 
-    private fun stopVpn() {
+    private fun stopVpn(userRequested: Boolean = false) {
         running = false
-        FocusPrefs.setVpnEnabled(this, false)
+        isTunnelActive = false
+        if (userRequested) {
+            FocusPrefs.setVpnEnabled(this, false)
+        }
+        workerThread?.interrupt()
+        workerThread = null
         try {
             vpnInterface?.close()
         } catch (_: Exception) {
         }
         vpnInterface = null
         pool?.shutdownNow()
+        pool = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onRevoke() {
-        stopVpn()
+        stopVpn(userRequested = false)
         super.onRevoke()
     }
 
     override fun onDestroy() {
-        stopVpn()
+        stopVpn(userRequested = false)
         super.onDestroy()
     }
 }

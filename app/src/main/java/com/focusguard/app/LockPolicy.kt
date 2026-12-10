@@ -18,7 +18,8 @@ data class LockPolicyInput(
     val temporaryPassActive: Boolean,
     val pauseEndsAt: Instant? = null,
     val timeZone: ZoneId = ZoneId.systemDefault(),
-    val nowInstant: Instant? = null
+    val nowInstant: Instant? = null,
+    val builtInPackageExempt: Boolean = false
 )
 
 enum class LockAction { ALLOW, PAUSE, BLOCK }
@@ -33,7 +34,8 @@ data class LockDecision(
 
 object LockPolicy {
     fun evaluate(input: LockPolicyInput): LockDecision {
-        if (!input.masterActive && !input.protectionLocked) return allowed()
+        if (!input.masterActive) return allowed()
+        if (input.builtInPackageExempt) return allowed()
 
         if (input.globalMode == FocusPrefs.APP_MODE_BLOCKED) {
             return LockDecision(LockAction.BLOCK, LockReason.GLOBAL_BLOCK)

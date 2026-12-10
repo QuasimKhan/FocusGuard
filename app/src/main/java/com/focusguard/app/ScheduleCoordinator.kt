@@ -61,15 +61,25 @@ object ScheduleCoordinator {
         if (token.isNullOrBlank() || kind.isNullOrBlank() || !FocusPrefs.claimScheduleBoundary(context, token)) return
         val boundaryKind = runCatching { ScheduleBoundaryKind.valueOf(kind) }.getOrNull() ?: return
         val windowActive = FocusPrefs.isStudyWindowCurrentlyActive(context)
-        val shouldNotify = when (boundaryKind) {
+        if (shouldNotifyTransition(FocusPrefs.isMasterActive(context), boundaryKind, windowActive)) {
+            FocusNotifier.sendScheduleTransition(context, boundaryKind)
+        }
+        // Recompute from current preferences and local time; stale alarms cannot shift the schedule.
+        reschedule(context)
+        FocusAccessibilityService.requestActiveWindowReevaluation()
+    }
+
+    internal fun shouldNotifyTransition(
+        masterActive: Boolean,
+        boundaryKind: ScheduleBoundaryKind,
+        windowActive: Boolean
+    ): Boolean {
+        if (!masterActive) return false
+        return when (boundaryKind) {
             ScheduleBoundaryKind.START -> windowActive
             ScheduleBoundaryKind.END -> !windowActive
             ScheduleBoundaryKind.CLOCK_CHANGE -> false
         }
-        if (shouldNotify) FocusNotifier.sendScheduleTransition(context, boundaryKind)
-        // Recompute from current preferences and local time; stale alarms cannot shift the schedule.
-        reschedule(context)
-        FocusAccessibilityService.requestActiveWindowReevaluation()
     }
 
     private fun boundaryPendingIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(

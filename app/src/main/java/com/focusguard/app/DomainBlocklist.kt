@@ -57,7 +57,7 @@ object DomainBlocklist {
     }
 
     fun isBlocked(context: Context, queryDomain: String): Boolean {
-        if (!FocusPrefs.isMasterActive(context)) return false
+        if (!FocusPrefs.isEnforcementActive(context)) return false
         val cleanDomain = queryDomain.lowercase().trimEnd('.')
         if (cleanDomain.isBlank()) return false
 
@@ -66,12 +66,25 @@ object DomainBlocklist {
             staticDomains ?: emptySet()
         }
         val customSet = FocusPrefs.getCustomBlockedDomains(context)
+        return matchesBlocklist(cleanDomain, baseSet, customSet)
+    }
+
+    internal fun wildcardToRegex(rule: String): Regex {
+        val body = rule.split("*").joinToString(".*") { Regex.escape(it) }
+        return Regex("^$body$")
+    }
+
+    internal fun matchesBlocklist(
+        cleanDomain: String,
+        baseSet: Set<String>,
+        customSet: Set<String>
+    ): Boolean {
+        if (cleanDomain.isBlank()) return false
 
         // 1. Check custom wildcard rules (e.g., *xhamester* or *.desi)
         for (rule in customSet) {
-            if (rule.contains("*")) {
-                val pattern = Regex("^" + Regex.escape(rule).replace("\\*", ".*") + "$")
-                if (pattern.matches(cleanDomain)) return true
+            if (rule.contains("*") && wildcardToRegex(rule).matches(cleanDomain)) {
+                return true
             }
         }
 

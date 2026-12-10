@@ -6,6 +6,6 @@ import android.content.Intent
 
 class FocusDeviceAdminReceiver : DeviceAdminReceiver() {
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
-        return "FocusGuard Device Admin is active. Disabling it also removes this warning."
+        return "Uninstall Protection is active to help keep your FocusGuard study rules safe."
     }
 }
