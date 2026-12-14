@@ -53,7 +53,9 @@ enum class AssistantTopic {
     STUDY_TIMER,
     DAILY_STUDY_HOURS,
     STRICT_LOCK,
-    SYSTEM_ARMOR
+    SYSTEM_ARMOR,
+    INSIGHTS_TRACKING,
+    BANKING_COMPAT
 }
 
 private data class AssistantGuide(
@@ -143,6 +145,24 @@ private fun guideFor(topic: AssistantTopic): AssistantGuide = when (topic) {
             "Allowing Background Protection prevents your phone from putting FocusGuard to sleep.",
             "Uninstall Protection adds an extra warning if someone tries to turn off protection.",
             "If all green checks are ON, your protection stays active even after restarting your phone."
+        )
+    )
+    AssistantTopic.INSIGHTS_TRACKING -> AssistantGuide(
+        title = "Private On-Device Insights",
+        subtitle = "See how your focus grows without sending anything to the cloud.",
+        bullets = listOf(
+            "FocusGuard tracks study sessions, blocks resisted, Shorts closed, and DNS blocks locally.",
+            "Granting optional Usage Access unlocks exact screen time across every app on your phone.",
+            "Hit your daily focus goal consistently to build a multi-day streak."
+        )
+    )
+    AssistantTopic.BANKING_COMPAT -> AssistantGuide(
+        title = "Using IRCTC & Payment Apps Smoothly",
+        subtitle = "Why some financial apps alert on Accessibility and how FocusGuard handles it.",
+        bullets = listOf(
+            "FocusGuard automatically scopes Accessibility away from built-in railway, UPI, and banking apps.",
+            "Strict apps like IRCTC Rail Connect check whether any third-party Accessibility service is enabled at all.",
+            "Use 'Banking / Travel Pause' (and optional Usage Access + Overlay fallback) to run IRCTC or payments cleanly, then restore full guard."
         )
     )
 }

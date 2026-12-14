@@ -56,7 +56,9 @@ object LockPolicy {
     private data class ScheduleState(val active: Boolean, val endsAt: Instant?)
 
     private fun activeSchedule(input: LockPolicyInput): ScheduleState {
-        if (!input.scheduleEnabled || input.packageName !in input.scheduledPackages) return ScheduleState(false, null)
+        if (!input.scheduleEnabled || input.scheduledPackages.isEmpty() || input.packageName !in input.scheduledPackages) {
+            return ScheduleState(false, null)
+        }
         val start = input.scheduleStartMinute.coerceIn(0, 1439)
         val end = input.scheduleEndMinute.coerceIn(0, 1439)
         val currentMinute = input.now.hour * 60 + input.now.minute

@@ -59,14 +59,27 @@ object SettingsTamperGuard {
         "storage & cache"
     )
 
-    private val accessibilityTokens = listOf(
+    private val accessibilityDialogOrToggleTokens = listOf(
         "use focusguard",
         "stop focusguard",
         "turn off focusguard",
-        "accessibility",
-        "monitors foreground apps",
-        "screen guard",
-        "turn off shortcut"
+        "focusguard shortcut",
+        "turn off shortcut",
+        "use service",
+        "allow focusguard to have full control"
+    )
+
+    private val accessibilityListMarkers = listOf(
+        "downloaded apps",
+        "downloaded services",
+        "installed apps",
+        "installed services",
+        "screen readers",
+        "talkback",
+        "select to speak",
+        "switch access",
+        "interaction controls",
+        "display size and text"
     )
 
     private val deviceAdminTokens = listOf(
@@ -85,12 +98,20 @@ object SettingsTamperGuard {
         "focusguard website blocker"
     )
 
-    private val protectedSystemSettingKeywords = listOf(
-        "private dns",
-        "device admin",
+    private val privateDnsControlTokens = listOf(
+        "private dns provider hostname",
+        "private dns mode",
+        "off",
+        "automatic"
+    )
+
+    private val dateTimeControlTokens = listOf(
         "set time automatically",
-        "date & time",
-        "date and time"
+        "use network-provided time",
+        "use 24-hour format",
+        "set date",
+        "set time",
+        "select time zone"
     )
 
     fun evaluate(
@@ -141,15 +162,23 @@ object SettingsTamperGuard {
                 )
             }
 
-            if (texts.any { text -> accessibilityTokens.any { token -> text.contains(token) } }) {
-                val isDialog = texts.any {
-                    (it.contains("stop") || it.contains("turn off")) &&
-                        texts.any { btn -> btn == "cancel" || btn == "stop" || btn == "turn off" }
-                }
+            val isStopConfirmDialog = texts.any {
+                it.contains("stop focusguard") ||
+                    it.contains("turn off focusguard") ||
+                    ((it.contains("stop") || it.contains("turn off")) &&
+                        texts.any { btn -> btn == "cancel" || btn == "stop" || btn == "turn off" })
+            }
+            val isAccessibilityListPage = texts.any { text ->
+                accessibilityListMarkers.any { marker -> text.contains(marker) }
+            }
+            val hasExplicitAccessibilityControl = texts.any { text ->
+                accessibilityDialogOrToggleTokens.any { token -> text.contains(token) }
+            }
+            if (isStopConfirmDialog || (hasExplicitAccessibilityControl && !isAccessibilityListPage)) {
                 return TamperGuardDecision(
                     blocked = true,
                     type = TamperProtectionType.ACCESSIBILITY_TOGGLE,
-                    preferDialogCancel = isDialog
+                    preferDialogCancel = isStopConfirmDialog
                 )
             }
 
@@ -189,9 +218,7 @@ object SettingsTamperGuard {
             }
         }
 
-        if (strictOrScheduleLocked &&
-            texts.any { text -> protectedSystemSettingKeywords.any { kw -> text.contains(kw) } }
-        ) {
+        if (strictOrScheduleLocked && isProtectedSystemSettingScreen(texts)) {
             return TamperGuardDecision(
                 blocked = true,
                 type = TamperProtectionType.PROTECTED_SYSTEM_SETTING,
@@ -200,5 +227,17 @@ object SettingsTamperGuard {
         }
 
         return TamperGuardDecision(blocked = false)
+    }
+
+    private fun isProtectedSystemSettingScreen(texts: List<String>): Boolean {
+        val isPrivateDnsPage = texts.any { it.contains("private dns") } &&
+            texts.any { text -> privateDnsControlTokens.any { token -> text == token || text.contains(token) } }
+        val isDateTimePage = texts.any { text ->
+            text.contains("set time automatically") ||
+                text.contains("use network-provided time") ||
+                ((text.contains("date & time") || text.contains("date and time")) &&
+                    texts.any { ctl -> dateTimeControlTokens.any { token -> ctl.contains(token) } })
+        }
+        return isPrivateDnsPage || isDateTimePage
     }
 }

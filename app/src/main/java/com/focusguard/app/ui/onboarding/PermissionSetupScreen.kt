@@ -374,18 +374,21 @@ fun PermissionSetupScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        val canComplete = if (isRecoveryMode) audit.accessibilityReady else audit.allMandatoryGranted
         Button(
             onClick = {
                 FocusPrefs.setOnboardingCompleted(context, true)
                 onSetupComplete()
             },
-            enabled = audit.allMandatoryGranted,
+            enabled = canComplete,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
         ) {
             Text(
-                text = if (audit.allMandatoryGranted) {
+                text = if (canComplete) {
                     if (isRecoveryMode) "Return to FocusGuard" else "Finish Setup & Enter App"
+                } else if (isRecoveryMode) {
+                    "Turn On App & Screen Guard above to continue"
                 } else {
                     "Complete the ${audit.totalMandatorySteps - audit.completedMandatorySteps} remaining step(s) above"
                 },

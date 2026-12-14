@@ -1,6 +1,5 @@
 package com.focusguard.app
 
-import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.PixelFormat
@@ -11,12 +10,16 @@ import android.os.Handler
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import java.time.Duration
@@ -25,21 +28,26 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Manages the full-screen focus intervention overlay and themed anti-tamper protection notice
- * on behalf of [FocusAccessibilityService].
+ * Manages the full-screen focus intervention overlay (for blocked/paused apps and blocked sites)
+ * and themed anti-tamper protection notice on behalf of [FocusAccessibilityService] and [HybridGuardService].
  */
 internal class InterventionOverlayController(
-    private val service: AccessibilityService,
+    private val service: Context,
     private val mainHandler: Handler,
+    private val useSystemAlertOverlay: Boolean = false,
     private val lockDecisionProvider: (String) -> LockDecision,
     private val onReevaluateForeground: () -> Unit,
     private val onExitToHome: (String?) -> Unit,
     private val onTemporaryPassGranted: (String) -> Unit,
-    private val onOpenFocusGuard: () -> Unit
+    private val onOpenFocusGuard: () -> Unit,
+    private val onOpenStudyApp: () -> Unit = onOpenFocusGuard,
+    private val onEdgeGestureAction: (InterventionEdgeAction) -> Unit = {}
 ) {
     var overlayTarget: String? = null
         private set
     var overlayDecision: LockDecision? = null
+        private set
+    var overlayWebsiteDomain: String? = null
         private set
 
     private var overlayView: FrameLayout? = null
@@ -47,9 +55,12 @@ internal class InterventionOverlayController(
     private var overlayTargetLabel: TextView? = null
     private var overlayReason: TextView? = null
     private var overlayRemaining: TextView? = null
+    private var overlayBreathingCue: TextView? = null
+    private var overlayBreathingProgress: ProgressBar? = null
     private var overlayProceed: Button? = null
     private var protectionNoticeView: FrameLayout? = null
     private var pauseEndsElapsedMs = 0L
+    private var pauseTotalDurationMs = 15_000L
 
     private val overlayTick = object : Runnable {
         override fun run() {
@@ -58,6 +69,12 @@ internal class InterventionOverlayController(
 
             onReevaluateForeground()
             val target = overlayTarget ?: return
+            if (overlayWebsiteDomain != null) {
+                if (overlayView?.isAttachedToWindow == true) updateOverlayText()
+                mainHandler.postDelayed(this, 1000L)
+                return
+            }
+
             val decision = lockDecisionProvider(target)
             if (decision.action == LockAction.ALLOW) {
                 removeInterventionOverlay()
@@ -73,23 +90,44 @@ internal class InterventionOverlayController(
         }
     }
 
+    fun showBlockedWebsiteOverlay(
+        browserPackage: String,
+        blockedDomain: String,
+        onGoBack: () -> Unit,
+        forceRebuild: Boolean = false
+    ) {
+        showInterventionOverlay(
+            pkg = browserPackage,
+            decision = LockDecision(LockAction.BLOCK, LockReason.GLOBAL_BLOCK),
+            forceRebuild = forceRebuild,
+            websiteDomain = blockedDomain,
+            websiteBackAction = onGoBack
+        )
+    }
+
     fun showInterventionOverlay(
         pkg: String,
         decision: LockDecision,
-        forceRebuild: Boolean = false
+        forceRebuild: Boolean = false,
+        websiteDomain: String? = null,
+        websiteBackAction: (() -> Unit)? = null
     ) {
         val nowElapsedMs = SystemClock.elapsedRealtime()
         val currentView = overlayView
         if (!forceRebuild &&
             currentView != null &&
             currentView.isAttachedToWindow &&
-            overlayTarget == pkg
+            overlayTarget == pkg &&
+            overlayWebsiteDomain == websiteDomain
         ) {
             val previousAction = overlayDecision?.action
             overlayDecision = decision
             when {
                 decision.action != LockAction.PAUSE -> pauseEndsElapsedMs = 0L
-                previousAction != LockAction.PAUSE -> pauseEndsElapsedMs = nowElapsedMs + 15_000L
+                previousAction != LockAction.PAUSE -> {
+                    pauseTotalDurationMs = 15_000L
+                    pauseEndsElapsedMs = nowElapsedMs + pauseTotalDurationMs
+                }
             }
             updateOverlayText()
             return
@@ -98,7 +136,8 @@ internal class InterventionOverlayController(
         val preservedPauseDeadline =
             if (overlayTarget == pkg &&
                 overlayDecision?.action == LockAction.PAUSE &&
-                decision.action == LockAction.PAUSE
+                decision.action == LockAction.PAUSE &&
+                websiteDomain == null
             ) {
                 pauseEndsElapsedMs
             } else {
@@ -109,17 +148,23 @@ internal class InterventionOverlayController(
         detachInterventionOverlayView()
         overlayTarget = pkg
         overlayDecision = decision
-        pauseEndsElapsedMs = if (decision.action == LockAction.PAUSE) {
-            preservedPauseDeadline.takeIf { it > 0L } ?: (nowElapsedMs + 15_000L)
+        overlayWebsiteDomain = websiteDomain
+        pauseTotalDurationMs = 15_000L
+        pauseEndsElapsedMs = if (decision.action == LockAction.PAUSE && websiteDomain == null) {
+            preservedPauseDeadline.takeIf { it > 0L } ?: (nowElapsedMs + pauseTotalDurationMs)
         } else {
             0L
         }
 
-        val targetLabel = runCatching {
+        val targetLabel = websiteDomain ?: runCatching {
             service.packageManager
                 .getApplicationLabel(service.packageManager.getApplicationInfo(pkg, 0))
                 .toString()
         }.getOrDefault(pkg)
+
+        val profile = PersonalizationPrefs.load(service)
+        val todayStats = FocusStatsStore.getDailyStats(service)
+        val nearestExam = StudentPlannerStore.nearestUpcomingExam(service)
 
         val overlayBackgroundColor = service.getColor(R.color.focus_overlay_background)
         val overlaySurfaceColor = service.getColor(R.color.focus_overlay_surface)
@@ -139,22 +184,57 @@ internal class InterventionOverlayController(
         val density = service.resources.displayMetrics.density
         val overlayWidthDp = (contentFrame.width / density).roundToInt()
         val overlayHeightDp = contentFrame.height / density
-        val isShortLandscape = isLandscape && overlayHeightDp < 240f
+        val isShortLandscape = isLandscape && overlayHeightDp < 300f
         val brandSizeDp = when {
             isShortLandscape -> 28
             isLandscape -> 32
-            else -> 44
+            else -> 40
         }
+
+        val minSwipeDistancePx = max(
+            dp(48).toFloat(),
+            ViewConfiguration.get(service).scaledTouchSlop * 3f
+        )
+        var swipeStartX = 0f
+        var swipeStartY = 0f
 
         val root = FrameLayout(service).apply {
             setBackgroundColor(overlayBackgroundColor)
             isClickable = true
-            setOnTouchListener { _, _ -> true }
+            setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        swipeStartX = event.rawX
+                        swipeStartY = event.rawY
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        val action = InterventionEdgeGesture.actionForSwipe(
+                            startX = swipeStartX,
+                            startY = swipeStartY,
+                            endX = event.rawX,
+                            endY = event.rawY,
+                            displayWidth = displayFrame.width,
+                            displayHeight = displayFrame.height,
+                            safeFrame = contentFrame,
+                            landscape = isLandscape,
+                            minimumDistancePx = minSwipeDistancePx
+                        )
+                        if (action != null) {
+                            onEdgeGestureAction(action)
+                        }
+                    }
+                }
+                true
+            }
         }
-        val scrollView = if (isLandscape) null else ScrollView(service).apply {
+
+        // Scrollable in BOTH portrait and landscape so compact 16:9 phones and large font scales never clip.
+        val scrollView = ScrollView(service).apply {
             isFillViewport = true
             clipToPadding = false
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            val padH = if (isLandscape) 12 else 14
+            val padV = if (isShortLandscape) 6 else 12
+            setPadding(dp(padH), dp(padV), dp(padH), dp(padV))
         }
         val column = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
@@ -163,13 +243,14 @@ internal class InterventionOverlayController(
         val panel = LinearLayout(service).apply {
             orientation = if (isLandscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             val panelPadding = when {
-                isShortLandscape -> 8
-                isLandscape -> 12
-                else -> 20
+                isShortLandscape -> 10
+                isLandscape -> 14
+                else -> 18
             }
             setPadding(dp(panelPadding), dp(panelPadding), dp(panelPadding), dp(panelPadding))
             background = overlayRoundedBackground(overlaySurfaceColor, overlayOutlineColor, 20)
         }
+
         val brandRow = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -189,7 +270,7 @@ internal class InterventionOverlayController(
         )
         val brandName = TextView(service).apply {
             text = "FocusGuard"
-            textSize = if (isLandscape) 14f else 17f
+            textSize = if (isLandscape) 14f else 16f
             letterSpacing = 0.02f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(overlayAccentColor)
@@ -202,15 +283,16 @@ internal class InterventionOverlayController(
 
         val title = TextView(service).apply {
             textSize = when {
-                isShortLandscape -> 18f
-                isLandscape -> 21f
-                else -> 26f
+                isShortLandscape -> 17f
+                isLandscape -> 20f
+                else -> 24f
             }
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(overlayTextColor)
             gravity = Gravity.CENTER
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
+
         val target = TextView(service).apply {
             text = targetLabel
             contentDescription = targetLabel
@@ -222,7 +304,7 @@ internal class InterventionOverlayController(
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(overlayOnAccentContainerColor)
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
-            maxLines = if (isLandscape) 2 else 3
+            maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(2), 0, dp(2))
         }
@@ -238,14 +320,18 @@ internal class InterventionOverlayController(
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(3), dp(3), dp(3), dp(3))
             background = overlayRoundedBackground(overlaySurfaceColor, overlayOutlineColor, 12)
-            contentDescription = "$targetLabel icon"
-            val installedIcon = runCatching { service.packageManager.getApplicationIcon(pkg) }.getOrNull()
+            contentDescription = if (websiteDomain != null) "Blocked website" else "$targetLabel icon"
+            val installedIcon = if (websiteDomain == null) {
+                runCatching { service.packageManager.getApplicationIcon(pkg) }.getOrNull()
+            } else {
+                null
+            }
             setImageDrawable(installedIcon ?: service.getDrawable(R.drawable.ic_launcher_foreground))
         }
         val targetIconSizeDp = when {
-            isShortLandscape -> 32
+            isShortLandscape -> 30
             isLandscape -> 36
-            else -> 48
+            else -> 44
         }
         targetCard.addView(
             targetIcon,
@@ -258,34 +344,89 @@ internal class InterventionOverlayController(
             LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         )
 
+        val statsSummaryText = buildString {
+            append("Today: ${todayStats.focusedMinutes}/${profile.dailyGoalMinutes}m focused")
+            append(" · ${todayStats.blocksResisted} resisted")
+            if (nearestExam != null) {
+                val days = nearestExam.daysRemaining()
+                append(" · ${nearestExam.title} in ${days}d")
+            }
+        }
+        val statsBadge = TextView(service).apply {
+            text = statsSummaryText
+            textSize = if (isShortLandscape) 11f else 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(overlayOnAccentContainerColor)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = overlayRoundedBackground(overlayAccentContainerColor, overlayOutlineColor, 12)
+        }
+
+        val mottoBanner = TextView(service).apply {
+            text = "\"${profile.effectiveMotto}\""
+            textSize = if (isLandscape) 12f else 13f
+            setTypeface(Typeface.DEFAULT, Typeface.ITALIC)
+            setTextColor(overlayMutedColor)
+            gravity = Gravity.CENTER
+            setPadding(dp(6), dp(4), dp(6), dp(6))
+            if (websiteDomain != null) visibility = View.GONE
+        }
+
         val reason = TextView(service).apply {
             textSize = when {
                 isShortLandscape -> 12f
                 isLandscape -> 13f
-                else -> 15f
+                else -> 14f
             }
             setTextColor(overlayTextColor)
             gravity = Gravity.CENTER
-            setPadding(dp(4), dp(if (isLandscape) 1 else 4), dp(4), dp(if (isLandscape) 1 else 4))
+            setPadding(dp(4), dp(2), dp(4), dp(2))
         }
+
+        val breathingCue = TextView(service).apply {
+            textSize = if (isLandscape) 13f else 14f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(overlayAccentColor)
+            gravity = Gravity.CENTER
+            visibility = if (decision.action == LockAction.PAUSE && websiteDomain == null) View.VISIBLE else View.GONE
+            setPadding(dp(4), dp(4), dp(4), dp(2))
+        }
+
+        val breathingProgress = ProgressBar(
+            service,
+            null,
+            android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            max = 100
+            progress = 0
+            progressTintList = ColorStateList.valueOf(overlayAccentColor)
+            progressBackgroundTintList = ColorStateList.valueOf(overlaySurfaceVariantColor)
+            visibility = if (decision.action == LockAction.PAUSE && websiteDomain == null) View.VISIBLE else View.GONE
+        }
+
         val remaining = TextView(service).apply {
             textSize = when {
                 isShortLandscape -> 13f
                 isLandscape -> 14f
-                else -> 16f
+                else -> 15f
             }
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(overlayTimerColor)
             gravity = Gravity.CENTER
-            setPadding(dp(4), dp(if (isLandscape) 1 else 6), dp(4), dp(if (isLandscape) 2 else 8))
+            setPadding(dp(4), dp(4), dp(4), dp(6))
         }
+
         val witty = TextView(service).apply {
-            text = "Phone rakh de bhai, abhi focus ka time hai!"
-            textSize = 13f
+            text = FocusCopyCatalog.overlayWittyLine(
+                tone = profile.coachingTone,
+                name = profile.displayName,
+                isWebsite = websiteDomain != null
+            )
+            textSize = if (isLandscape) 12f else 13f
             setTextColor(overlayMutedColor)
             gravity = Gravity.CENTER
-            setPadding(dp(4), dp(4), dp(4), dp(16))
-            if (isLandscape) visibility = View.GONE
+            setPadding(dp(4), dp(2), dp(4), dp(10))
+            if (websiteDomain != null) visibility = View.GONE
         }
 
         val stackOverlayButtons =
@@ -295,8 +436,12 @@ internal class InterventionOverlayController(
             gravity = Gravity.CENTER
         }
         val exit = Button(service).apply {
-            text = if (isLandscape) "Exit" else "Exit to Home"
-            contentDescription = "Exit to Home"
+            text = when {
+                websiteDomain != null -> "Go Back"
+                isLandscape -> "Exit"
+                else -> "Exit to Home"
+            }
+            contentDescription = if (websiteDomain != null) "Go Back" else "Exit to Home"
             minHeight = dp(if (isShortLandscape) 40 else if (isLandscape) 44 else 48)
             isSingleLine = false
             maxLines = 2
@@ -306,8 +451,33 @@ internal class InterventionOverlayController(
             backgroundTintList = ColorStateList.valueOf(overlaySurfaceVariantColor)
             setOnClickListener {
                 val targetPkg = overlayTarget
+                val hadWebsite = overlayWebsiteDomain != null
                 removeInterventionOverlay()
-                onExitToHome(targetPkg)
+                if (hadWebsite && websiteBackAction != null) {
+                    websiteBackAction()
+                } else {
+                    onExitToHome(targetPkg)
+                }
+            }
+        }
+        val studyPivot = Button(service).apply {
+            val hasToolbox = profile.studyToolboxPackages.isNotEmpty()
+            text = when {
+                isLandscape -> if (hasToolbox) "Study" else "Timer"
+                hasToolbox -> "Open Study App"
+                else -> "Open Focus Timer"
+            }
+            minHeight = dp(if (isShortLandscape) 40 else if (isLandscape) 44 else 48)
+            isSingleLine = false
+            maxLines = 2
+            gravity = Gravity.CENTER
+            if (isLandscape) textSize = if (isShortLandscape) 11f else 12f
+            setTextColor(overlayOnAccentColor)
+            backgroundTintList = ColorStateList.valueOf(overlayAccentColor)
+            visibility = if (decision.action == LockAction.PAUSE && websiteDomain == null) View.GONE else View.VISIBLE
+            setOnClickListener {
+                removeInterventionOverlay()
+                onOpenStudyApp()
             }
         }
         val proceed = Button(service).apply {
@@ -320,7 +490,7 @@ internal class InterventionOverlayController(
             if (isLandscape) textSize = if (isShortLandscape) 11f else 12f
             setTextColor(overlayOnAccentColor)
             backgroundTintList = ColorStateList.valueOf(overlayAccentColor)
-            visibility = if (decision.action == LockAction.PAUSE) View.VISIBLE else View.GONE
+            visibility = if (decision.action == LockAction.PAUSE && websiteDomain == null) View.VISIBLE else View.GONE
             isEnabled = false
             setOnClickListener {
                 val targetPackage = overlayTarget ?: return@setOnClickListener
@@ -338,6 +508,7 @@ internal class InterventionOverlayController(
             }
         }
 
+        val secondaryButton = if (decision.action == LockAction.PAUSE && websiteDomain == null) proceed else studyPivot
         if (stackOverlayButtons) {
             buttons.addView(
                 exit,
@@ -347,7 +518,7 @@ internal class InterventionOverlayController(
                 ).apply { bottomMargin = dp(6) }
             )
             buttons.addView(
-                proceed,
+                secondaryButton,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -361,7 +532,7 @@ internal class InterventionOverlayController(
                 }
             )
             buttons.addView(
-                proceed,
+                secondaryButton,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                     marginStart = dp(6)
                 }
@@ -378,17 +549,24 @@ internal class InterventionOverlayController(
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(if (isShortLandscape) 2 else 4) }
+                ).apply { bottomMargin = dp(4) }
             )
             identityColumn.addView(
                 title,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(if (isShortLandscape) 3 else 6) }
+                ).apply { bottomMargin = dp(4) }
             )
             identityColumn.addView(
                 targetCard,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6) }
+            )
+            identityColumn.addView(
+                statsBadge,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -400,18 +578,46 @@ internal class InterventionOverlayController(
                 gravity = Gravity.CENTER_VERTICAL
             }
             detailsColumn.addView(
+                mottoBanner,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            detailsColumn.addView(
                 reason,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(2) }
+                )
+            )
+            detailsColumn.addView(
+                breathingCue,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            detailsColumn.addView(
+                breathingProgress,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(8)
+                ).apply { bottomMargin = dp(4) }
             )
             detailsColumn.addView(
                 remaining,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(2) }
+                )
+            )
+            detailsColumn.addView(
+                witty,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
             )
             detailsColumn.addView(
                 buttons,
@@ -422,12 +628,12 @@ internal class InterventionOverlayController(
             )
             panel.addView(
                 identityColumn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f)
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f)
             )
             panel.addView(
                 detailsColumn,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginStart = dp(if (isShortLandscape) 6 else 10)
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.05f).apply {
+                    marginStart = dp(if (isShortLandscape) 8 else 12)
                 }
             )
         } else {
@@ -436,27 +642,55 @@ internal class InterventionOverlayController(
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(12) }
+                ).apply { bottomMargin = dp(10) }
             )
             panel.addView(
                 title,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(14) }
+                ).apply { bottomMargin = dp(10) }
             )
             panel.addView(
                 targetCard,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(12) }
+                ).apply { bottomMargin = dp(10) }
+            )
+            panel.addView(
+                statsBadge,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            )
+            panel.addView(
+                mottoBanner,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
             )
             panel.addView(
                 reason,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            panel.addView(
+                breathingCue,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            panel.addView(
+                breathingProgress,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(8)
                 ).apply { bottomMargin = dp(4) }
             )
             panel.addView(
@@ -483,48 +717,46 @@ internal class InterventionOverlayController(
         }
 
         val panelWidthDp = if (isLandscape) {
-            minOf(720, (overlayWidthDp - 32).coerceAtLeast(240))
+            minOf(760, (overlayWidthDp - 24).coerceAtLeast(260))
         } else {
-            (overlayWidthDp - 44).coerceIn(240, 520)
+            (overlayWidthDp - 36).coerceIn(250, 540)
         }
         column.addView(
             panel,
             LinearLayout.LayoutParams(dp(panelWidthDp), LinearLayout.LayoutParams.WRAP_CONTENT)
         )
 
-        if (isLandscape) {
-            root.addView(column, safeContentLayoutParams(displayFrame, contentFrame))
-            root.setOnApplyWindowInsetsListener { _, insets ->
-                updateOverlayContentBounds(column)
-                insets
-            }
-        } else {
-            val portraitScrollView = checkNotNull(scrollView)
-            portraitScrollView.addView(
-                column,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT
-                )
+        scrollView.addView(
+            column,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
             )
-            root.addView(portraitScrollView, safeContentLayoutParams(displayFrame, contentFrame))
-            root.setOnApplyWindowInsetsListener { _, insets ->
-                updateOverlayContentBounds(portraitScrollView)
-                insets
-            }
+        )
+        root.addView(scrollView, safeContentLayoutParams(displayFrame, contentFrame))
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            updateOverlayContentBounds(scrollView)
+            insets
         }
 
         overlayTitle = title
         overlayTargetLabel = target
         overlayReason = reason
         overlayRemaining = remaining
+        overlayBreathingCue = breathingCue
+        overlayBreathingProgress = breathingProgress
         overlayProceed = proceed
 
         val window = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val windowType = if (useSystemAlertOverlay) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        }
         val params = WindowManager.LayoutParams(
             displayFrame.width,
             displayFrame.height,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            windowType,
             WindowManager.LayoutParams.FLAG_FULLSCREEN or
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -548,7 +780,10 @@ internal class InterventionOverlayController(
         try {
             window.addView(root, params)
             overlayView = root
-            if (decision.action == LockAction.BLOCK) {
+            if (!forceRebuild) {
+                FocusStatsStore.recordBlockResisted(service, websiteDomain ?: pkg)
+            }
+            if (decision.action == LockAction.BLOCK && websiteDomain == null) {
                 FocusNotifier.sendAppBlockAlert(service, pkg, decision.reason)
             }
             updateOverlayText()
@@ -564,27 +799,43 @@ internal class InterventionOverlayController(
     fun updateOverlayText() {
         val decision = overlayDecision ?: return
         val action = decision.action
+        if (overlayWebsiteDomain != null) {
+            overlayTitle?.text = "Website blocked"
+            overlayReason?.text = "This domain is on your FocusGuard block list."
+            overlayRemaining?.visibility = View.GONE
+            overlayBreathingCue?.visibility = View.GONE
+            overlayBreathingProgress?.visibility = View.GONE
+            overlayProceed?.visibility = View.GONE
+            return
+        }
+
         overlayTitle?.text = if (action == LockAction.PAUSE) "Take a quick breath" else "App paused for focus"
         overlayReason?.text = when (decision.reason) {
-            LockReason.DAILY_AUTO_LOCK -> "Your Daily Study Hours are active right now."
+            LockReason.DAILY_AUTO_LOCK -> "Your Study Hours schedule is active right now."
             LockReason.GLOBAL_BLOCK -> "You blocked this app to protect your focus."
-            LockReason.MINDFUL_PAUSE -> "Take a short pause before deciding to open this app."
+            LockReason.MINDFUL_PAUSE -> "Take a calm 15-second pause before deciding to open this app."
             LockReason.NONE -> "FocusGuard is helping you stay on track."
         }
         overlayProceed?.visibility = if (action == LockAction.PAUSE) View.VISIBLE else View.GONE
+        overlayBreathingCue?.visibility = if (action == LockAction.PAUSE) View.VISIBLE else View.GONE
+        overlayBreathingProgress?.visibility = if (action == LockAction.PAUSE) View.VISIBLE else View.GONE
+
         if (action == LockAction.PAUSE) {
-            val seconds = InterventionOverlayRules.remainingPauseSeconds(
-                SystemClock.elapsedRealtime(),
-                pauseEndsElapsedMs
-            )
+            val now = SystemClock.elapsedRealtime()
+            val seconds = InterventionOverlayRules.remainingPauseSeconds(now, pauseEndsElapsedMs)
+            val elapsedMs = (pauseTotalDurationMs - (pauseEndsElapsedMs - now)).coerceIn(0L, pauseTotalDurationMs)
+            val pct = ((elapsedMs * 100L) / pauseTotalDurationMs.coerceAtLeast(1L)).toInt().coerceIn(0, 100)
+            overlayBreathingProgress?.progress = pct
+            overlayBreathingCue?.text = when {
+                seconds <= 0L -> "Ready — decide mindfully"
+                seconds > 10L -> "Breathe in slowly..."
+                seconds > 5L -> "Hold steady..."
+                else -> "Breathe out calmly..."
+            }
             overlayRemaining?.text =
                 if (seconds > 0) "Wait ${seconds}s before opening"
                 else "Your 5-minute pass is ready."
-            overlayProceed?.isEnabled = InterventionOverlayRules.canProceed(
-                action,
-                SystemClock.elapsedRealtime(),
-                pauseEndsElapsedMs
-            )
+            overlayProceed?.isEnabled = InterventionOverlayRules.canProceed(action, now, pauseEndsElapsedMs)
         } else if (decision.endsAt != null) {
             val seconds = Duration.between(Instant.now(), decision.endsAt).seconds.coerceAtLeast(0L)
             val minutes = (seconds + 59) / 60
@@ -601,6 +852,7 @@ internal class InterventionOverlayController(
         detachInterventionOverlayView()
         overlayTarget = null
         overlayDecision = null
+        overlayWebsiteDomain = null
         pauseEndsElapsedMs = 0L
     }
 
@@ -620,6 +872,8 @@ internal class InterventionOverlayController(
         overlayTargetLabel = null
         overlayReason = null
         overlayRemaining = null
+        overlayBreathingCue = null
+        overlayBreathingProgress = null
         overlayProceed = null
     }
 
@@ -726,10 +980,15 @@ internal class InterventionOverlayController(
             )
         )
 
+        val windowType = if (useSystemAlertOverlay) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            windowType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -755,9 +1014,33 @@ internal class InterventionOverlayController(
     }
 
     private fun calculateOverlayFrame(): OverlayWindowFrame {
-        val metrics = currentDisplayMetrics()
-        val isLandscape = metrics.widthPixels > metrics.heightPixels
+        val display = calculateDisplayFrame()
+        val isLandscape = display.width > display.height
         val minimumGestureInset = dp(24)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val metrics = windowManager.currentWindowMetrics
+            val barInsets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            )
+            val gestureInsets = metrics.windowInsets.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemGestures()
+            )
+            return OverlayWindowFrameCalculator.calculate(
+                displayWidthPx = display.width,
+                displayHeightPx = display.height,
+                systemBars = OverlayInsetsPx(barInsets.left, barInsets.top, barInsets.right, barInsets.bottom),
+                systemGestures = OverlayInsetsPx(
+                    gestureInsets.left,
+                    gestureInsets.top,
+                    gestureInsets.right,
+                    gestureInsets.bottom
+                ),
+                minimumGestureInsetPx = minimumGestureInset
+            )
+        }
+
         val statusBarHeight = systemDimensionPx("status_bar_height").coerceAtLeast(dp(32))
         val gestureWidth = max(minimumGestureInset, systemDimensionPx("navigation_bar_gesture_width"))
         val gestureHeight = max(minimumGestureInset, systemDimensionPx("navigation_bar_gesture_height"))
@@ -785,8 +1068,8 @@ internal class InterventionOverlayController(
             bottom = gestureHeight
         )
         return OverlayWindowFrameCalculator.calculate(
-            displayWidthPx = metrics.widthPixels,
-            displayHeightPx = metrics.heightPixels,
+            displayWidthPx = display.width,
+            displayHeightPx = display.height,
             systemBars = systemBars,
             systemGestures = systemGestures,
             minimumGestureInsetPx = minimumGestureInset
@@ -794,20 +1077,14 @@ internal class InterventionOverlayController(
     }
 
     private fun calculateDisplayFrame(): OverlayWindowFrame {
-        val metrics = currentDisplayMetrics()
-        return OverlayWindowFrame(
-            x = 0,
-            y = 0,
-            width = metrics.widthPixels,
-            height = metrics.heightPixels
-        )
-    }
-
-    private fun currentDisplayMetrics(): DisplayMetrics {
         val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            return OverlayWindowFrame(0, 0, bounds.width().coerceAtLeast(1), bounds.height().coerceAtLeast(1))
+        }
         val metrics = DisplayMetrics()
         @Suppress("DEPRECATION") windowManager.defaultDisplay.getRealMetrics(metrics)
-        return metrics
+        return OverlayWindowFrame(0, 0, metrics.widthPixels.coerceAtLeast(1), metrics.heightPixels.coerceAtLeast(1))
     }
 
     private fun systemDimensionPx(name: String): Int {

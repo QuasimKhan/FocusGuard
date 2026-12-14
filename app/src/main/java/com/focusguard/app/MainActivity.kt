@@ -30,6 +30,8 @@ class MainActivity : ComponentActivity() {
     )
     private var onboardingCompletedState = mutableStateOf(false)
     private var welcomeDismissedState = mutableStateOf(false)
+    private var bankingPauseActiveState = mutableStateOf(false)
+    private var requestedTabState = mutableStateOf(0)
     private var lastBlockedPkgState = mutableStateOf<String?>(null)
     private var frictionPkgState = mutableStateOf<String?>(null)
 
@@ -38,6 +40,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         handleIncomingIntent(intent)
         FocusNotifier.initializeChannels(this)
+        ScheduleCoordinator.scheduleDailyDigest(this)
         refreshPermissionAndOnboardingState()
 
         setContent {
@@ -49,8 +52,9 @@ class MainActivity : ComponentActivity() {
                     val audit by permissionAuditState
                     val onboardingDone by onboardingCompletedState
                     val welcomeDismissed by welcomeDismissedState
+                    val bankingPauseActive by bankingPauseActiveState
 
-                    when (OnboardingGate.resolveStage(onboardingDone, welcomeDismissed, audit)) {
+                    when (OnboardingGate.resolveStage(onboardingDone, welcomeDismissed, audit, bankingPauseActive)) {
                         OnboardingStage.WELCOME -> {
                             WelcomeLaunchScreen(
                                 onContinueToSetup = {
@@ -86,6 +90,7 @@ class MainActivity : ComponentActivity() {
                         OnboardingStage.DASHBOARD -> {
                             FocusDashboard(
                                 audit = audit,
+                                initialTab = requestedTabState.value,
                                 blockedBannerPkg = lastBlockedPkgState.value,
                                 frictionPkg = frictionPkgState.value,
                                 onDismissBanner = { lastBlockedPkgState.value = null },
@@ -99,6 +104,9 @@ class MainActivity : ComponentActivity() {
                                     SystemGuardIntents.openAutoStartSettings(this@MainActivity)
                                 },
                                 onRequestRecovery = {
+                                    refreshPermissionAndOnboardingState()
+                                },
+                                onRefreshAudit = {
                                     refreshPermissionAndOnboardingState()
                                 }
                             )
@@ -134,13 +142,17 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         val blocked = intent.getStringExtra("blocked_pkg")
         val friction = intent.getStringExtra("friction_pkg")
+        val openTab = intent.getIntExtra(FocusNotifier.EXTRA_OPEN_TAB, -1)
         if (blocked != null) lastBlockedPkgState.value = blocked
         if (friction != null) frictionPkgState.value = friction
+        if (openTab in 0..4) requestedTabState.value = openTab
     }
 
     private fun refreshPermissionAndOnboardingState() {
         val audit = PermissionAudit.inspect(this)
         permissionAuditState.value = audit
+        bankingPauseActiveState.value = FocusPrefs.isBankingPauseActive(this)
+        HybridGuardService.syncWithState(this)
 
         var completed = FocusPrefs.isOnboardingCompleted(this)
         if (!completed && audit.allMandatoryGranted) {

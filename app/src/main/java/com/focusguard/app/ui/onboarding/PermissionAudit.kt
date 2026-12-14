@@ -15,10 +15,21 @@ data class PermissionAudit(
     val exactAlarmsGranted: Boolean,
     val oemAutoStartSupported: Boolean,
     val oemAutoStartAcknowledged: Boolean,
-    val vpnPrepared: Boolean
+    val vpnPrepared: Boolean,
+    val usageAccessGranted: Boolean = false,
+    val overlayPermissionGranted: Boolean = false
 ) {
     val accessibilityReady: Boolean
         get() = accessibilityEnabledInSystem || accessibilityServiceConnected
+
+    val accessibilityAlive: Boolean
+        get() = accessibilityServiceConnected
+
+    val isAccessibilityDisconnectedWarning: Boolean
+        get() = accessibilityEnabledInSystem && !accessibilityServiceConnected
+
+    val hybridGuardReady: Boolean
+        get() = usageAccessGranted && overlayPermissionGranted
 
     val oemAutoStartReady: Boolean
         get() = !oemAutoStartSupported || oemAutoStartAcknowledged
@@ -63,7 +74,9 @@ data class PermissionAudit(
                 exactAlarmsGranted = ScheduleCoordinator.canScheduleExact(context),
                 oemAutoStartSupported = SystemGuardIntents.supportsOemAutoStart(context),
                 oemAutoStartAcknowledged = FocusPrefs.isAutoStartAcknowledged(context),
-                vpnPrepared = runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
+                vpnPrepared = runCatching { VpnService.prepare(context) == null }.getOrDefault(false),
+                usageAccessGranted = UsageAccessMonitor.hasUsageAccess(context),
+                overlayPermissionGranted = UsageAccessMonitor.hasOverlayPermission(context)
             )
         }
     }
@@ -80,7 +93,8 @@ object OnboardingGate {
     fun resolveStage(
         onboardingCompleted: Boolean,
         welcomeDismissed: Boolean,
-        audit: PermissionAudit
+        audit: PermissionAudit,
+        bankingPauseActive: Boolean = false
     ): OnboardingStage {
         if (!onboardingCompleted) {
             return when {
@@ -89,7 +103,7 @@ object OnboardingGate {
                 else -> OnboardingStage.WELCOME
             }
         }
-        if (!audit.accessibilityReady) {
+        if (!audit.accessibilityReady && !bankingPauseActive) {
             return OnboardingStage.RECOVERY
         }
         return OnboardingStage.DASHBOARD

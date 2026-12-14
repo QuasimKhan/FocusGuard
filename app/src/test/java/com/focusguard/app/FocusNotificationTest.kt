@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.Manifest
 import android.app.Application
+import android.app.Notification
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -44,6 +45,10 @@ class FocusNotificationTest {
         assertEquals(NotificationManager.IMPORTANCE_NONE, manager.getNotificationChannel("focusguard_comic_nudges").importance)
         assertNotNull(manager.getNotificationChannel("focusguard_schedule_transitions"))
         assertNotNull(manager.getNotificationChannel("focusguard_app_block_alerts"))
+        assertNotNull(manager.getNotificationChannel("focusguard_timer_ongoing"))
+        assertNotNull(manager.getNotificationChannel("focusguard_timer_alerts"))
+        assertNotNull(manager.getNotificationChannel("focusguard_banking_pause"))
+        assertNotNull(manager.getNotificationChannel("focusguard_daily_digest"))
         assertFalse(FocusNotifier.readiness(context).nudgeAlertsAvailable)
 
         val locked = LockPolicy.evaluate(
@@ -70,5 +75,41 @@ class FocusNotificationTest {
         assertTrue(FocusNotifier.readiness(context).permissionGranted)
         shadowOf(context.applicationContext as Application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
         assertFalse(FocusNotifier.readiness(context).permissionGranted)
+    }
+
+    @Test
+    fun timerNotificationsIncludeSubjectAndNextPhaseAction() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        shadowOf(context.applicationContext as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        StudentPlannerStore.savePomodoroCycle(context, PomodoroCycleConfig(50, 10, false))
+        FocusNotifier.initializeChannels(context)
+
+        FocusNotifier.updatePomodoroOngoing(context, 25 * 60_000L, "Physics", isBreak = false)
+        FocusNotifier.sendPomodoroComplete(context, 50, "Physics", isBreakFinished = false)
+
+        val notifications =
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).let {
+                shadowOf(it).allNotifications
+            }
+        val ongoing = notifications.first { it.channelId == "focusguard_timer_ongoing" }
+        val completion = notifications.first { it.channelId == "focusguard_timer_alerts" }
+        assertTrue(ongoing.extras.getString(Notification.EXTRA_TITLE).orEmpty().contains("Physics"))
+        assertEquals(1, completion.actions.size)
+        assertEquals("Start Break", completion.actions[0].title.toString())
+    }
+
+    @Test
+    fun disabledDailyDigestDoesNotPostNotification() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        shadowOf(context.applicationContext as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        PersonalizationPrefs.save(context, UserPersonalization(dailyDigestEnabled = false))
+
+        FocusNotifier.sendDailyDigest(context)
+
+        val notifications =
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).let {
+                shadowOf(it).allNotifications
+            }
+        assertFalse(notifications.any { it.channelId == "focusguard_daily_digest" })
     }
 }

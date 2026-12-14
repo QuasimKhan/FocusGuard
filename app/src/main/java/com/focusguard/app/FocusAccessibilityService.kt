@@ -1,14 +1,19 @@
 package com.focusguard.app
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import java.time.ZonedDateTime
 
 class FocusAccessibilityService : AccessibilityService() {
@@ -25,14 +30,31 @@ class FocusAccessibilityService : AccessibilityService() {
             service.mainHandler.post { service.reevaluateActiveWindow() }
         }
 
+        fun requestScopeAndWindowRefresh(context: Context? = null) {
+            val service = connectedService ?: return
+            service.mainHandler.post {
+                service.applyDynamicPackageScope()
+                service.reevaluateActiveWindow()
+            }
+        }
+
         fun requestMasterStateRefresh() {
             val service = connectedService ?: return
             service.mainHandler.post {
+                service.applyDynamicPackageScope()
                 if (FocusPrefs.isMasterActive(service)) {
                     service.reevaluateActiveWindow()
                 } else {
                     service.pauseProtectionForMasterOff()
                 }
+            }
+        }
+
+        fun pauseForBanking() {
+            val service = connectedService ?: return
+            service.mainHandler.post {
+                service.pauseProtectionForMasterOff()
+                runCatching { service.disableSelf() }
             }
         }
     }
@@ -45,13 +67,37 @@ class FocusAccessibilityService : AccessibilityService() {
     private var lastAppBlockTime = 0L
     private var lastWebBlockTime = 0L
     private var lastSettingsBlockTime = 0L
+    private var missingRootTicks = 0
+    private var screenInteractive = true
     private var dismissedTarget: String? = null
     private val systemUiReevaluation = Runnable { reevaluateActiveWindow() }
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    flushPendingUsage()
+                    screenInteractive = false
+                    trackedStartElapsed = 0L
+                    lastTrackedTickElapsed = 0L
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    screenInteractive = true
+                    val now = SystemClock.elapsedRealtime()
+                    trackedStartElapsed = now
+                    lastTrackedTickElapsed = now
+                    lastUsageFlushElapsed = now
+                    mainHandler.post { reevaluateActiveWindow() }
+                }
+            }
+        }
+    }
 
     private val overlayController: InterventionOverlayController by lazy {
         InterventionOverlayController(
             service = this,
             mainHandler = mainHandler,
+            useSystemAlertOverlay = false,
             lockDecisionProvider = { pkg -> lockDecision(pkg) },
             onReevaluateForeground = { reevaluateActiveWindow() },
             onExitToHome = { targetPkg ->
@@ -65,6 +111,24 @@ class FocusAccessibilityService : AccessibilityService() {
             },
             onOpenFocusGuard = {
                 launchFocusGuardHome()
+            },
+            onOpenStudyApp = {
+                launchStudyPivot()
+            },
+            onEdgeGestureAction = { edgeAction ->
+                when (edgeAction) {
+                    InterventionEdgeAction.NOTIFICATIONS ->
+                        performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
+                    InterventionEdgeAction.QUICK_SETTINGS ->
+                        performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
+                    InterventionEdgeAction.BACK ->
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                    InterventionEdgeAction.HOME -> {
+                        dismissedTarget = overlayController.overlayTarget
+                        overlayController.removeInterventionOverlay()
+                        performGlobalAction(GLOBAL_ACTION_HOME)
+                    }
+                }
             }
         )
     }
@@ -81,6 +145,9 @@ class FocusAccessibilityService : AccessibilityService() {
         "com.miui.home",
         "com.sec.android.app.launcher",
         "com.google.android.apps.nexuslauncher",
+        "com.android.launcher3",
+        "com.oppo.launcher",
+        "com.oneplus.launcher",
         "com.android.settings",
         "com.miui.securitycenter",
         "com.android.dialer",
@@ -106,34 +173,78 @@ class FocusAccessibilityService : AccessibilityService() {
         "org.mozilla.firefox" to "org.mozilla.firefox:id/mozac_browser_toolbar_url_view",
         "com.microsoft.emmx" to "com.microsoft.emmx:id/url_bar",
         "com.opera.browser" to "com.opera.browser:id/url_field",
-        "com.sec.android.app.sbrowser" to "com.sec.android.app.sbrowser:id/location_bar_edit_text"
+        "com.sec.android.app.sbrowser" to "com.sec.android.app.sbrowser:id/location_bar_edit_text",
+        "com.duckduckgo.mobile.android" to "com.duckduckgo.mobile.android:id/omnibarTextInput",
+        "com.vivaldi.browser" to "com.vivaldi.browser:id/url_bar",
+        "com.kiwibrowser.browser" to "com.kiwibrowser.browser:id/url_bar",
+        "com.mi.globalbrowser" to "com.mi.globalbrowser:id/url",
+        "com.android.browser" to "com.android.browser:id/url"
     )
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         isConnected = true
         connectedService = this
+        FocusPrefs.clearBankingPause(this)
+        HybridGuardService.syncWithState(this)
+
+        val pm = getSystemService(PowerManager::class.java)
+        screenInteractive = pm?.isInteractive ?: true
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(screenReceiver, filter)
+            }
+        }
+
+        applyDynamicPackageScope()
         mainHandler.post { reevaluateActiveWindow() }
     }
 
+    private fun applyDynamicPackageScope() {
+        val info = runCatching { serviceInfo }.getOrNull() ?: return
+        val slotPackages = StudentPlannerStore.getScheduleSlots(this)
+            .filter { it.enabled }
+            .flatMap { it.packages }
+            .toSet()
+        val monitored = AccessibilityServiceScopeBuilder.buildMonitoredPackages(
+            blockedPackages = FocusPrefs.getBlockedPackages(this),
+            pausedPackages = FocusPrefs.getPausedPackages(this),
+            scheduledPackages = FocusPrefs.getScheduledPackages(this) + slotPackages,
+            shortsBlocked = FocusPrefs.isShortsBlocked(this),
+            tamperProtectionActive = FocusPrefs.isTamperProtectionActive(this),
+            focusGuardPackage = packageName
+        )
+        info.packageNames = monitored.toTypedArray()
+        runCatching { serviceInfo = info }
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
-        flushPendingUsage()
-        isConnected = false
-        if (connectedService === this) connectedService = null
-        mainHandler.removeCallbacks(systemUiReevaluation)
-        overlayController.removeInterventionOverlay()
-        overlayController.removeProtectionNotice()
+        cleanupServiceState()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        cleanupServiceState()
+        super.onDestroy()
+    }
+
+    private fun cleanupServiceState() {
         flushPendingUsage()
         isConnected = false
         if (connectedService === this) connectedService = null
         mainHandler.removeCallbacks(systemUiReevaluation)
+        runCatching { unregisterReceiver(screenReceiver) }
         overlayController.removeInterventionOverlay()
         overlayController.removeProtectionNotice()
-        super.onDestroy()
+        HybridGuardService.syncWithState(this)
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -145,28 +256,42 @@ class FocusAccessibilityService : AccessibilityService() {
         if (shouldSkipAllowlistedAppProcessing()) return
         val target = overlayController.overlayTarget ?: return
         mainHandler.post {
-            val rootNode = rootInActiveWindow
-            val foregroundPackage = rootNode?.packageName?.toString()
-            if (rootNode != null &&
-                foregroundPackage != target &&
-                !isSystemUiFocused() &&
-                isConfirmedForeground(
-                    foregroundPackage,
-                    rootNode,
-                    isWindowStateChange = false,
-                    isWindowContentChange = false,
-                    isBoundaryRecheck = true
-                )
-            ) {
-                clearInterventionIfForegroundChanged(foregroundPackage)
-                return@post
-            }
+            val rootNode = runCatching { rootInActiveWindow }.getOrNull()
+            try {
+                val foregroundPackage = rootNode?.packageName?.toString()
+                if (rootNode != null &&
+                    foregroundPackage != target &&
+                    !isSystemUiFocused() &&
+                    isConfirmedForeground(
+                        foregroundPackage,
+                        rootNode,
+                        isWindowStateChange = false,
+                        isWindowContentChange = false,
+                        isBoundaryRecheck = true
+                    )
+                ) {
+                    clearInterventionIfForegroundChanged(foregroundPackage)
+                    return@post
+                }
 
-            val decision = lockDecision(target)
-            if (decision.action == LockAction.ALLOW) {
-                overlayController.removeInterventionOverlay()
-            } else {
-                overlayController.showInterventionOverlay(target, decision, forceRebuild = true)
+                if (overlayController.overlayWebsiteDomain != null) {
+                    overlayController.showBlockedWebsiteOverlay(
+                        browserPackage = target,
+                        blockedDomain = overlayController.overlayWebsiteDomain!!,
+                        onGoBack = { performGlobalAction(GLOBAL_ACTION_BACK) },
+                        forceRebuild = true
+                    )
+                    return@post
+                }
+
+                val decision = lockDecision(target)
+                if (decision.action == LockAction.ALLOW) {
+                    overlayController.removeInterventionOverlay()
+                } else {
+                    overlayController.showInterventionOverlay(target, decision, forceRebuild = true)
+                }
+            } finally {
+                recycleNodeSafely(rootNode)
             }
         }
     }
@@ -196,37 +321,40 @@ class FocusAccessibilityService : AccessibilityService() {
         if (isWindowStateChange &&
             InterventionOverlayRules.isTransientSystemUiInterruption(pkg, overlayController.overlayTarget)
         ) {
-            dismissNotificationShadeForActiveIntervention()
             mainHandler.removeCallbacks(systemUiReevaluation)
-            mainHandler.postDelayed(systemUiReevaluation, 400L)
+            mainHandler.postDelayed(systemUiReevaluation, 450L)
         }
 
-        val rootNode = rootInActiveWindow ?: return
-        val rootPackage = rootNode.packageName?.toString()
+        val rootNode = runCatching { rootInActiveWindow }.getOrNull() ?: return
+        try {
+            val rootPackage = rootNode.packageName?.toString()
 
-        // Inspect Settings / Installer / Launcher tamper targets even on launchers ignored by app rules.
-        if (rootPackage == pkg && handleTamperGuardIfApplicable(pkg, rootNode, now)) {
-            return
-        }
+            if (rootPackage == pkg && handleTamperGuardIfApplicable(pkg, rootNode, now)) {
+                return
+            }
 
-        if (!isConfirmedForeground(pkg, rootNode, isWindowStateChange, isWindowContentChange)) {
-            clearInterventionIfForegroundChanged(rootPackage)
-            dismissedTarget = InterventionOverlayRules.clearDismissalAfterFocusChange(
-                dismissedTarget,
-                rootPackage
+            if (!isConfirmedForeground(pkg, rootNode, isWindowStateChange, isWindowContentChange)) {
+                clearInterventionIfForegroundChanged(rootPackage)
+                dismissedTarget = InterventionOverlayRules.clearDismissalAfterFocusChange(
+                    dismissedTarget,
+                    rootPackage
+                )
+                return
+            }
+            missingRootTicks = 0
+            trackAppUsageAndMaybeNudge(pkg, now)
+            processForegroundWindow(
+                pkg,
+                rootNode,
+                now,
+                allowAppRules = ForegroundEventGate.allowsAppRuleEvaluation(
+                    isWindowStateChange,
+                    isBoundaryRecheck = false
+                )
             )
-            return
+        } finally {
+            recycleNodeSafely(rootNode)
         }
-        trackAppUsageAndMaybeNudge(pkg, now)
-        processForegroundWindow(
-            pkg,
-            rootNode,
-            now,
-            allowAppRules = ForegroundEventGate.allowsAppRuleEvaluation(
-                isWindowStateChange,
-                isBoundaryRecheck = false
-            )
-        )
     }
 
     private fun reevaluateActiveWindow() {
@@ -237,46 +365,61 @@ class FocusAccessibilityService : AccessibilityService() {
         if (shouldSkipAllowlistedAppProcessing()) return
         val visibleOverlayTarget = overlayController.overlayTarget
         if (visibleOverlayTarget != null && isSystemUiFocused()) {
-            dismissNotificationShadeForActiveIntervention()
             return
         }
-        val rootNode = rootInActiveWindow ?: return
-        val pkg = rootNode.packageName?.toString() ?: return
-
-        if (handleTamperGuardIfApplicable(pkg, rootNode, SystemClock.elapsedRealtime())) {
-            return
-        }
-
-        if (!isConfirmedForeground(pkg, rootNode, false, false, isBoundaryRecheck = true)) {
-            clearInterventionIfForegroundChanged(pkg)
-            dismissedTarget = InterventionOverlayRules.clearDismissalAfterFocusChange(dismissedTarget, pkg)
-            return
-        }
-
-        if (visibleOverlayTarget != null) {
-            val decision = lockDecision(visibleOverlayTarget)
-            if (InterventionOverlayRules.shouldRestoreIntervention(
-                    visibleOverlayTarget,
-                    pkg,
-                    decision
-                )
-            ) {
-                overlayController.showInterventionOverlay(visibleOverlayTarget, decision)
-                return
-            } else {
-                overlayController.removeInterventionOverlay()
+        val rootNode = runCatching { rootInActiveWindow }.getOrNull()
+        if (rootNode == null) {
+            if (visibleOverlayTarget != null) {
+                missingRootTicks++
+                // If user moved to an unscoped app (e.g., Banking/Calculator), do not leave overlay stuck.
+                if (missingRootTicks >= 2) {
+                    missingRootTicks = 0
+                    overlayController.removeInterventionOverlay()
+                }
             }
+            return
         }
+        missingRootTicks = 0
+        try {
+            val pkg = rootNode.packageName?.toString() ?: return
 
-        processForegroundWindow(
-            pkg,
-            rootNode,
-            SystemClock.elapsedRealtime(),
-            allowAppRules = ForegroundEventGate.allowsAppRuleEvaluation(
-                isWindowStateChange = false,
-                isBoundaryRecheck = true
+            if (handleTamperGuardIfApplicable(pkg, rootNode, SystemClock.elapsedRealtime())) {
+                return
+            }
+
+            if (!isConfirmedForeground(pkg, rootNode, false, false, isBoundaryRecheck = true)) {
+                clearInterventionIfForegroundChanged(pkg)
+                dismissedTarget = InterventionOverlayRules.clearDismissalAfterFocusChange(dismissedTarget, pkg)
+                return
+            }
+
+            if (visibleOverlayTarget != null && overlayController.overlayWebsiteDomain == null) {
+                val decision = lockDecision(visibleOverlayTarget)
+                if (InterventionOverlayRules.shouldRestoreIntervention(
+                        visibleOverlayTarget,
+                        pkg,
+                        decision
+                    )
+                ) {
+                    overlayController.showInterventionOverlay(visibleOverlayTarget, decision)
+                    return
+                } else {
+                    overlayController.removeInterventionOverlay()
+                }
+            }
+
+            processForegroundWindow(
+                pkg,
+                rootNode,
+                SystemClock.elapsedRealtime(),
+                allowAppRules = ForegroundEventGate.allowsAppRuleEvaluation(
+                    isWindowStateChange = false,
+                    isBoundaryRecheck = true
+                )
             )
-        )
+        } finally {
+            recycleNodeSafely(rootNode)
+        }
     }
 
     private fun pauseProtectionForMasterOff() {
@@ -360,12 +503,6 @@ class FocusAccessibilityService : AccessibilityService() {
             (focusedPackage == null && activePackage == "com.android.systemui")
     }
 
-    private fun dismissNotificationShadeForActiveIntervention() {
-        val dismissed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
-        if (!dismissed) performGlobalAction(GLOBAL_ACTION_BACK)
-    }
-
     private fun clearInterventionIfForegroundChanged(foregroundPackage: String?) {
         val target = overlayController.overlayTarget ?: return
         val (focusedPackage, activePackage) = foregroundWindowPackages()
@@ -405,12 +542,24 @@ class FocusAccessibilityService : AccessibilityService() {
     private fun foregroundWindowPackages(): Pair<String?, String?> {
         var focusedPackage: String? = null
         var activePackage: String? = null
-        for (window in windows) {
-            val root = window.root ?: continue
+        val windowList = runCatching { windows }.getOrNull().orEmpty()
+        for (window in windowList) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && window.isInPictureInPictureMode) {
+                continue
+            }
+            val root = runCatching { window.root }.getOrNull() ?: continue
             val windowPackage = root.packageName?.toString()
-            @Suppress("DEPRECATION") root.recycle()
-            if (window.isFocused && focusedPackage == null) focusedPackage = windowPackage
-            if (window.isActive && activePackage == null) activePackage = windowPackage
+            recycleNodeSafely(root)
+            if (window.isFocused) {
+                if (focusedPackage == null || window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    focusedPackage = windowPackage
+                }
+            }
+            if (window.isActive) {
+                if (activePackage == null || window.type == AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    activePackage = windowPackage
+                }
+            }
         }
         return focusedPackage to activePackage
     }
@@ -454,17 +603,24 @@ class FocusAccessibilityService : AccessibilityService() {
             return
         }
 
-        if (overlayController.overlayTarget == pkg) overlayController.removeInterventionOverlay()
+        if (overlayController.overlayTarget == pkg && overlayController.overlayWebsiteDomain == null) {
+            overlayController.removeInterventionOverlay()
+        }
 
-        // 3. Browser URL Bar Guard
+        // 3. Browser URL Bar Guard (renders in-place overlay instead of background Activity redirect loops)
         val urlBarId = browserUrlBarIds[pkg]
         if (urlBarId != null && now - lastWebBlockTime > 800L) {
             val blockedDomain = findBlockedDomainInUrlBar(rootNode, urlBarId)
             if (blockedDomain != null) {
                 lastWebBlockTime = now
-                performGlobalAction(GLOBAL_ACTION_BACK)
-                performGlobalAction(GLOBAL_ACTION_HOME)
-                launchIntervention(blockedTarget = blockedDomain, frictionPkg = null)
+                FocusStatsStore.recordDnsBlocked(this)
+                overlayController.showBlockedWebsiteOverlay(
+                    browserPackage = pkg,
+                    blockedDomain = blockedDomain,
+                    onGoBack = {
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                    }
+                )
                 return
             }
         }
@@ -481,13 +637,14 @@ class FocusAccessibilityService : AccessibilityService() {
         }
         if (isShortFeed) {
             lastShortExitTime = now
+            FocusStatsStore.recordShortExited(this)
             performGlobalAction(GLOBAL_ACTION_BACK)
         }
     }
 
     private fun lockDecision(pkg: String): LockDecision {
         val now = ZonedDateTime.now()
-        return LockPolicy.evaluate(
+        val base = LockPolicy.evaluate(
             LockPolicyInput(
                 packageName = pkg,
                 now = now.toLocalDateTime(),
@@ -504,6 +661,22 @@ class FocusAccessibilityService : AccessibilityService() {
                 builtInPackageExempt = BuiltInCompatibilityPackages.contains(pkg)
             )
         )
+        if (base.action == LockAction.BLOCK) return base
+
+        if (FocusPrefs.isMasterActive(this) && !BuiltInCompatibilityPackages.contains(pkg)) {
+            val slots = StudentPlannerStore.getScheduleSlots(this)
+            val slotEval = ScheduleSlotEvaluator.evaluatePackage(
+                packageName = pkg,
+                slots = slots,
+                now = now.toLocalDateTime(),
+                zone = now.zone,
+                nowInstant = now.toInstant()
+            )
+            if (slotEval.active) {
+                return LockDecision(LockAction.BLOCK, LockReason.DAILY_AUTO_LOCK, slotEval.endsAt)
+            }
+        }
+        return base
     }
 
     private fun collectVisibleTexts(
@@ -517,7 +690,7 @@ class FocusAccessibilityService : AccessibilityService() {
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
             collectVisibleTexts(child, depth + 1, results)
-            @Suppress("DEPRECATION") child.recycle()
+            recycleNodeSafely(child)
         }
     }
 
@@ -539,17 +712,17 @@ class FocusAccessibilityService : AccessibilityService() {
             while (parent != null && hops < 3) {
                 val clicked = parent.isClickable && parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 val nextParent = if (!clicked) parent.parent else null
-                @Suppress("DEPRECATION") parent.recycle()
+                recycleNodeSafely(parent)
                 if (clicked) return true
                 parent = nextParent
                 hops++
             }
-            @Suppress("DEPRECATION") parent?.recycle()
+            recycleNodeSafely(parent)
         }
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
             val clicked = clickCancelAction(child, depth + 1)
-            @Suppress("DEPRECATION") child.recycle()
+            recycleNodeSafely(child)
             if (clicked) return true
         }
         return false
@@ -577,25 +750,27 @@ class FocusAccessibilityService : AccessibilityService() {
                     matched = host
                 }
             }
-            @Suppress("DEPRECATION") node.recycle()
+            recycleNodeSafely(node)
         }
         return matched
     }
 
-    private fun launchIntervention(blockedTarget: String?, frictionPkg: String?) {
-        val lockIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra("blocked_pkg", blockedTarget)
-            putExtra("friction_pkg", frictionPkg)
-        }
-        startActivity(lockIntent)
-    }
-
-    private fun launchFocusGuardHome() {
+    private fun launchFocusGuardHome(tab: Int = FocusNotifier.TAB_APPS) {
         val homeIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(FocusNotifier.EXTRA_OPEN_TAB, tab)
         }
         runCatching { startActivity(homeIntent) }
+    }
+
+    private fun launchStudyPivot() {
+        val toolboxPkg = PersonalizationPrefs.load(this).studyToolboxPackages.firstOrNull()
+        val studyIntent = toolboxPkg?.let { packageManager.getLaunchIntentForPackage(it) }
+        if (studyIntent != null) {
+            studyIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { startActivity(studyIntent) }.isSuccess) return
+        }
+        launchFocusGuardHome(FocusNotifier.TAB_STUDY)
     }
 
     private fun hasAnyViewId(root: AccessibilityNodeInfo, ids: List<String>): Boolean {
@@ -603,7 +778,7 @@ class FocusAccessibilityService : AccessibilityService() {
             val nodes = root.findAccessibilityNodeInfosByViewId(viewId)
             if (!nodes.isNullOrEmpty()) {
                 for (node in nodes) {
-                    @Suppress("DEPRECATION") node.recycle()
+                    recycleNodeSafely(node)
                 }
                 return true
             }
@@ -628,7 +803,7 @@ class FocusAccessibilityService : AccessibilityService() {
             if (cls.contains("TextView") || cls.contains("Button")) {
                 hasReelsHeader = true
             }
-            @Suppress("DEPRECATION") node.recycle()
+            recycleNodeSafely(node)
         }
         if (found) return true
         if (!hasReelsHeader) return false
@@ -637,20 +812,20 @@ class FocusAccessibilityService : AccessibilityService() {
             root.findAccessibilityNodeInfosByText("Original Audio").orEmpty()
         val hasOriginalAudio = audioNodes.isNotEmpty()
         for (node in audioNodes) {
-            @Suppress("DEPRECATION") node.recycle()
+            recycleNodeSafely(node)
         }
         if (hasOriginalAudio) return true
 
         val commentNodes = root.findAccessibilityNodeInfosByText("Add a comment").orEmpty()
         val hasReelCommentBox = commentNodes.isNotEmpty()
         for (node in commentNodes) {
-            @Suppress("DEPRECATION") node.recycle()
+            recycleNodeSafely(node)
         }
         return hasReelCommentBox
     }
 
     private fun trackAppUsageAndMaybeNudge(pkg: String, nowElapsed: Long) {
-        if (!FocusPrefs.isComicNudgesEnabled(this)) return
+        if (!screenInteractive) return
         if (ignoredUsagePackages.contains(pkg)) {
             flushPendingUsage()
             trackedPkg = null
@@ -668,28 +843,31 @@ class FocusAccessibilityService : AccessibilityService() {
         }
 
         val delta = nowElapsed - lastTrackedTickElapsed
-        if (delta in 1_000L..120_000L) {
+        if (delta in 1_000L..600_000L) {
             lastTrackedTickElapsed = nowElapsed
             pendingUsageMs += delta
             val totalDailyMs = if (nowElapsed - lastUsageFlushElapsed >= 15_000L) {
                 lastUsageFlushElapsed = nowElapsed
                 val chunk = pendingUsageMs
                 pendingUsageMs = 0L
+                FocusStatsStore.recordDistractionUsage(this, pkg, chunk)
                 FocusPrefs.addDistractionUsageMs(this, chunk)
             } else {
                 0L
             }
             val continuousMs = nowElapsed - trackedStartElapsed
 
-            if (continuousMs >= nextSessionThresholdMs && FocusPrefs.canSendComicNudgeNow(this)) {
-                FocusNotifier.sendComicSessionNudge(this, (continuousMs / 60_000L).toInt())
-                trackedStartElapsed = nowElapsed
-            } else if (totalDailyMs >= 45 * 60_000L &&
-                FocusPrefs.canSendComicNudgeNow(this, 45 * 60_000L)
-            ) {
-                FocusNotifier.sendHeavyDailyUsageNudge(this, (totalDailyMs / 60_000L).toInt())
+            if (FocusPrefs.isComicNudgesEnabled(this)) {
+                if (continuousMs >= nextSessionThresholdMs && FocusPrefs.canSendComicNudgeNow(this)) {
+                    FocusNotifier.sendComicSessionNudge(this, (continuousMs / 60_000L).toInt())
+                    trackedStartElapsed = nowElapsed
+                } else if (totalDailyMs >= 45 * 60_000L &&
+                    FocusPrefs.canSendComicNudgeNow(this, 45 * 60_000L)
+                ) {
+                    FocusNotifier.sendHeavyDailyUsageNudge(this, (totalDailyMs / 60_000L).toInt())
+                }
             }
-        } else if (delta > 120_000L) {
+        } else if (delta > 600_000L) {
             flushPendingUsage()
             trackedStartElapsed = nowElapsed
             lastTrackedTickElapsed = nowElapsed
@@ -699,9 +877,20 @@ class FocusAccessibilityService : AccessibilityService() {
 
     private fun flushPendingUsage() {
         val chunk = pendingUsageMs
+        val pkg = trackedPkg
         if (chunk > 0L) {
             pendingUsageMs = 0L
+            if (pkg != null) {
+                FocusStatsStore.recordDistractionUsage(this, pkg, chunk)
+            }
             FocusPrefs.addDistractionUsageMs(this, chunk)
+        }
+    }
+
+    private fun recycleNodeSafely(node: AccessibilityNodeInfo?) {
+        if (node != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            @Suppress("DEPRECATION")
+            runCatching { node.recycle() }
         }
     }
 

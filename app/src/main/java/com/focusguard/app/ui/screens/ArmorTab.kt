@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +21,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,8 +46,13 @@ import kotlinx.coroutines.launch
 @Composable
 fun ShieldLockTab(
     audit: PermissionAudit,
+    personalization: UserPersonalization,
+    onOpenPersonalize: () -> Unit,
+    bankingPauseRemainingMs: Long,
     onEnableUnrestrictedBattery: () -> Unit,
     onEnableAutoStart: () -> Unit,
+    onRefreshAudit: () -> Unit,
+    onBankingPauseChanged: () -> Unit,
     vpnActive: Boolean,
     vpnTunnelRunning: Boolean,
     lockState: Int,
@@ -61,6 +69,8 @@ fun ShieldLockTab(
 
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
+    var hybridFallback by remember { mutableStateOf(FocusPrefs.isHybridFallbackEnabled(context)) }
+    val allowPauseInStrict = PersonalizationPrefs.load(context).allowBankingPauseDuringStrictLock
 
     val presets = listOf(15 to "15m", 60 to "1h", 360 to "6h", 1440 to "24h", 10080 to "7d")
     var selectedMinutes by remember { mutableIntStateOf(1440) }
@@ -73,7 +83,8 @@ fun ShieldLockTab(
                 "- **App Version:** v$installedVersion\n" +
                 "- **Device:** ${Build.MANUFACTURER} ${Build.MODEL}\n" +
                 "- **Android SDK:** ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
-                "- **App & Screen Guard:** ${if (audit.accessibilityReady) "ACTIVE" else "OFF"}\n" +
+                "- **App & Screen Guard:** ${if (audit.accessibilityAlive) "CONNECTED" else if (audit.accessibilityEnabledInSystem) "DISCONNECTED" else "OFF"}\n" +
+                "- **Hybrid Guard:** ${if (audit.hybridGuardReady) "READY" else "NOT_CONFIGURED"}\n" +
                 "- **Website Blocker:** ${if (vpnTunnelRunning) "ACTIVE" else if (vpnActive) "PAUSED_BY_OS" else "OFF"}\n" +
                 "- **Uninstall Protection:** ${if (audit.deviceAdminActive) "ACTIVE" else "OFF"}\n" +
                 "- **Background Protection:** ${if (audit.batteryUnrestricted) "YES" else "RESTRICTED"}\n"
@@ -103,6 +114,195 @@ fun ShieldLockTab(
 
     Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SectionPanel {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Your focus profile",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${personalization.profileType.label} · ${personalization.dailyGoalMinutes} min daily goal",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenPersonalize,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    Text("Personalize")
+                }
+            }
+            if (personalization.displayName.isNotBlank()) {
+                Text(
+                    text = "Hi, ${personalization.displayName} · ${personalization.coachingTone.label}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 1. IRCTC & Banking App Compatibility + Hybrid Mode Card
+        SectionPanel {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "IRCTC & Payment App Mode",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                AssistantTipButton(
+                    contentDesc = "Help with IRCTC and Banking app compatibility",
+                    onClick = { onShowHelp(AssistantTopic.BANKING_COMPAT) }
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "FocusGuard hides its inspection scope from built-in banking & railway apps. For strict apps like IRCTC Rail Connect that detect any enabled Accessibility service, pause Accessibility temporarily below:",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            StatusLine("Usage Access (Fallback & Tracking)", audit.usageAccessGranted)
+            StatusLine("Display Over Other Apps", audit.overlayPermissionGranted)
+
+            if (!audit.usageAccessGranted || !audit.overlayPermissionGranted) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!audit.usageAccessGranted) {
+                        OutlinedButton(
+                            onClick = {
+                                SystemGuardIntents.openUsageAccessSettings(context)
+                                onRefreshAudit()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                        ) { Text("Allow Usage Access (Optional)") }
+                    }
+                    if (!audit.overlayPermissionGranted) {
+                        OutlinedButton(
+                            onClick = {
+                                SystemGuardIntents.openOverlayPermissionSettings(context)
+                                onRefreshAudit()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                        ) { Text("Allow Display Over Other Apps (Optional)") }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Keep app blocking active during Banking Pause",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = hybridFallback,
+                        onCheckedChange = {
+                            hybridFallback = it
+                            FocusPrefs.setHybridFallbackEnabled(context, it)
+                        }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            if (bankingPauseRemainingMs > 0L) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = "Banking / Travel Pause Active · ${formatDuration(bankingPauseRemainingMs)}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Text(
+                            text = if (audit.hybridGuardReady) {
+                                "Accessibility is paused for IRCTC/payments while Hybrid Shield keeps your blocked apps guarded."
+                            } else {
+                                "Accessibility is paused so you can complete your railway or payment session."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+                        )
+                        Button(
+                            onClick = {
+                                FocusPrefs.clearBankingPause(context)
+                                onBankingPauseChanged()
+                                if (!audit.accessibilityAlive) {
+                                    SystemGuardIntents.openAccessibilitySettings(context)
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                        ) {
+                            Text(if (audit.accessibilityAlive) "End Pause" else "Restore App & Screen Guard")
+                        }
+                    }
+                }
+            } else {
+                val canPauseNow = lockState == FocusPrefs.LOCK_UNLOCKED || allowPauseInStrict
+                if (!canPauseNow) {
+                    Text(
+                        text = "Disabled while Strict Focus Lock is ON (you can opt in inside Personalize).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(10, 15, 30).forEach { mins ->
+                            OutlinedButton(
+                                onClick = {
+                                    requestConfirmation(
+                                        "Pause Guard for ${mins}m?",
+                                        "Accessibility turns off cleanly so IRCTC & banking apps run smoothly. " +
+                                            if (audit.hybridGuardReady) "Hybrid Shield will keep blocking distracting apps."
+                                            else "We'll remind you to turn Guard back ON after ${mins}m.",
+                                        "Pause ${mins}m"
+                                    ) {
+                                        FocusPrefs.startBankingPause(context, mins)
+                                        onBankingPauseChanged()
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 46.dp)
+                            ) {
+                                Text("Pause ${mins}m", fontSize = 12.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // 2. Protection Health Card
+        SectionPanel {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Protection Health",
@@ -116,10 +316,24 @@ fun ShieldLockTab(
                 )
             }
             Spacer(modifier = Modifier.height(8.dp))
-            StatusLine("App & Screen Guard", audit.accessibilityReady)
+            StatusLine(
+                label = "App & Screen Guard",
+                active = audit.accessibilityAlive,
+                activeLabel = "ON",
+                inactiveLabel = if (audit.isAccessibilityDisconnectedWarning) "RECONNECT" else "OFF"
+            )
             StatusLine("Website Blocker", vpnActive && vpnTunnelRunning)
             StatusLine("Uninstall Protection", audit.deviceAdminActive)
             StatusLine("Background Protection", audit.batteryUnrestricted)
+
+            if (audit.isAccessibilityDisconnectedWarning) {
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { SystemGuardIntents.openAccessibilitySettings(context) },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                ) { Text("Toggle App & Screen Guard Off/On to Reconnect") }
+            }
 
             if (audit.oemAutoStartSupported) {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -170,6 +384,7 @@ fun ShieldLockTab(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        // 3. Strict Focus Lock Card
         SectionPanel {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -289,6 +504,7 @@ fun ShieldLockTab(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        // 4. ECN Community Card
         SectionPanel {
             Text(text = "Educational Committee of Naseerpur", fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(4.dp))
@@ -342,6 +558,7 @@ fun ShieldLockTab(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        // 5. App Updates & Support Card
         SectionPanel {
             Text("App Updates & Support", fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))

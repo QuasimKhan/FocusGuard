@@ -134,6 +134,25 @@ object SystemGuardIntents {
         safeStartActivity(context, appInfoIntent(context), fallbackIntent = Intent(Settings.ACTION_SETTINGS))
     }
 
+    fun openUsageAccessSettings(context: Context): Boolean {
+        val withPackage = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+            data = Uri.parse("package:${context.packageName}")
+        }
+        return safeStartActivity(
+            context,
+            withPackage,
+            fallbackIntent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+        )
+    }
+
+    fun openOverlayPermissionSettings(context: Context): Boolean {
+        val overlayIntent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:${context.packageName}")
+        )
+        return safeStartActivity(context, overlayIntent, fallbackIntent = appInfoIntent(context))
+    }
+
     private fun appInfoIntent(context: Context): Intent =
         Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,

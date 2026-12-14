@@ -167,11 +167,11 @@ fun SegmentedNavBar(items: List<String>, selectedIndex: Int, onSelect: (Int) -> 
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val compactNavigation = maxWidth < 390.dp || fontScale > 1.15f
+        val compactNavigation = maxWidth < 340.dp || fontScale > 1.18f
         LaunchedEffect(selectedIndex, compactNavigation) {
             if (compactNavigation) {
                 with(density) {
-                    scrollState.animateScrollTo((selectedIndex * 92).dp.roundToPx())
+                    scrollState.animateScrollTo((selectedIndex * 76).dp.roundToPx())
                 }
             }
         }
@@ -186,12 +186,12 @@ fun SegmentedNavBar(items: List<String>, selectedIndex: Int, onSelect: (Int) -> 
                     if (compactNavigation) Modifier.horizontalScroll(scrollState)
                     else Modifier
                 ),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             items.forEachIndexed { index, title ->
                 val selected = index == selectedIndex
                 val sizingModifier = if (compactNavigation) {
-                    Modifier.defaultMinSize(minWidth = 78.dp, minHeight = 44.dp)
+                    Modifier.defaultMinSize(minWidth = 68.dp, minHeight = 44.dp)
                 } else {
                     Modifier.weight(1f).defaultMinSize(minHeight = 44.dp)
                 }
@@ -212,15 +212,16 @@ fun SegmentedNavBar(items: List<String>, selectedIndex: Int, onSelect: (Int) -> 
                             shape = RoundedCornerShape(10.dp)
                         )
                         .clickable { onSelect(index) }
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                        .padding(horizontal = if (compactNavigation) 10.dp else 4.dp, vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = title,
-                        fontSize = 13.sp,
+                        fontSize = if (items.size >= 5) 12.sp else 13.sp,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else TextMuted,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -380,49 +381,141 @@ fun TimeAdjustRow(
     onTimeSelected: (Int) -> Unit
 ) {
     val context = LocalContext.current
+    val fontScale = LocalDensity.current.fontScale
     val hours = minutesFromMidnight / 60
     val mins = minutesFromMidnight % 60
     val use24h = DateFormat.is24HourFormat(context)
     val formatted = formatMinuteOfDay(minutesFromMidnight, use24h)
+    val openPicker = {
+        TimePickerDialog(
+            context,
+            { _, hour, minute -> onTimeSelected(hour * 60 + minute) },
+            hours,
+            mins,
+            use24h
+        ).show()
+    }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(label, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = TextPrimary)
-        Spacer(modifier = Modifier.height(4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            OutlinedButton(
-                onClick = { onAdjust(-30) },
-                enabled = enabled,
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text("-30m", fontSize = 12.sp) }
-            Button(
-                onClick = {
-                    TimePickerDialog(
-                        context,
-                        { _, hour, minute -> onTimeSelected(hour * 60 + minute) },
-                        hours,
-                        mins,
-                        use24h
-                    ).show()
-                },
-                enabled = enabled,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Text(formatted, style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val stackAdjusters = maxWidth < 340.dp || fontScale > 1.25f
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(label, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = TextPrimary)
+            Spacer(modifier = Modifier.height(4.dp))
+            if (stackAdjusters) {
+                Button(
+                    onClick = openPicker,
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(formatted, style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1)
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onAdjust(-30) },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                    ) { Text("-30m", fontSize = 12.sp) }
+                    OutlinedButton(
+                        onClick = { onAdjust(30) },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+                    ) { Text("+30m", fontSize = 12.sp) }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { onAdjust(-30) },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) { Text("-30m", fontSize = 12.sp) }
+                    Button(
+                        onClick = openPicker,
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(formatted, style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { onAdjust(30) },
+                        enabled = enabled,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) { Text("+30m", fontSize = 12.sp) }
+                }
             }
-            OutlinedButton(
-                onClick = { onAdjust(30) },
-                enabled = enabled,
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp),
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) { Text("+30m", fontSize = 12.sp) }
+        }
+    }
+}
+
+@Composable
+fun RecentInterventionCard(
+    target: String,
+    onViewInsights: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val isApp = remember(target) {
+        runCatching { context.packageManager.getApplicationInfo(target, 0) }.isSuccess
+    }
+    val displayTitle = remember(target, isApp) {
+        if (isApp) {
+            runCatching {
+                context.packageManager.getApplicationLabel(
+                    context.packageManager.getApplicationInfo(target, 0)
+                ).toString()
+            }.getOrDefault(target)
+        } else {
+            target
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isApp) {
+                AppIconBadge(target, displayTitle, size = 36.dp)
+            } else {
+                FocusGuardMark(size = 36.dp)
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isApp) "$displayTitle was paused" else "Blocked site: $displayTitle",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "FocusGuard kept you on track.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                )
+            }
+            TextButton(onClick = onViewInsights) { Text("Stats") }
+            TextButton(onClick = onDismiss) { Text("OK") }
         }
     }
 }

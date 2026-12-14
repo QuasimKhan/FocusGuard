@@ -118,4 +118,63 @@ class SettingsTamperGuardTest {
         assertTrue(vpn.blocked)
         assertEquals(TamperProtectionType.VPN_DISCONNECT, vpn.type)
     }
+
+    @Test
+    fun allowsBrowsingGeneralAccessibilityListAndSearchResultsWithoutLockout() {
+        val accessibilityList = SettingsTamperGuard.evaluate(
+            packageName = "com.android.settings",
+            tamperProtectionActive = true,
+            strictOrScheduleLocked = true,
+            vpnLocked = true,
+            focusGuardLabel = label,
+            focusGuardPackage = pkg,
+            visibleTexts = listOf(
+                "Accessibility",
+                "Downloaded apps",
+                "FocusGuard",
+                "TalkBack",
+                "Select to Speak",
+                "Screen readers"
+            )
+        )
+        assertFalse(accessibilityList.blocked)
+
+        val settingsSearchMenu = SettingsTamperGuard.evaluate(
+            packageName = "com.android.settings",
+            tamperProtectionActive = true,
+            strictOrScheduleLocked = true,
+            vpnLocked = false,
+            focusGuardLabel = label,
+            focusGuardPackage = pkg,
+            visibleTexts = listOf("Search settings", "System", "Date & time", "Device admin apps")
+        )
+        assertFalse(settingsSearchMenu.blocked)
+    }
+
+    @Test
+    fun blocksActualDateTimeAndPrivateDnsSubpagesWhenStrictLocked() {
+        val dateTimePage = SettingsTamperGuard.evaluate(
+            packageName = "com.android.settings",
+            tamperProtectionActive = true,
+            strictOrScheduleLocked = true,
+            vpnLocked = false,
+            focusGuardLabel = label,
+            focusGuardPackage = pkg,
+            visibleTexts = listOf("Date & time", "Set time automatically", "Set date", "Set time")
+        )
+        assertTrue(dateTimePage.blocked)
+        assertEquals(TamperProtectionType.PROTECTED_SYSTEM_SETTING, dateTimePage.type)
+
+        val privateDnsPage = SettingsTamperGuard.evaluate(
+            packageName = "com.android.settings",
+            tamperProtectionActive = true,
+            strictOrScheduleLocked = true,
+            vpnLocked = false,
+            focusGuardLabel = label,
+            focusGuardPackage = pkg,
+            visibleTexts = listOf("Private DNS", "Off", "Automatic", "Private DNS provider hostname")
+        )
+        assertTrue(privateDnsPage.blocked)
+        assertEquals(TamperProtectionType.PROTECTED_SYSTEM_SETTING, privateDnsPage.type)
+    }
 }

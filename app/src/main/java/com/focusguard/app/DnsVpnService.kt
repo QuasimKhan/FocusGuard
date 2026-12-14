@@ -4,15 +4,27 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.util.LruCache
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class DnsVpnService : VpnService() {
 
@@ -21,17 +33,84 @@ class DnsVpnService : VpnService() {
         const val ACTION_MASTER_PAUSE = "com.focusguard.app.MASTER_PAUSE_VPN"
         private const val CHANNEL_ID = "focusguard_vpn_channel"
         private const val NOTIF_ID = 101
-        private const val UPSTREAM_DNS = "1.1.1.1"
+        private const val UPSTREAM_DNS_PRIMARY = "1.1.1.1"
+        private const val UPSTREAM_DNS_SECONDARY = "9.9.9.9"
+        private const val TUNNEL_DNS_V4 = "10.0.0.1"
+        private const val TUNNEL_DNS_V6 = "fd00:1:fd00::1"
+        private const val DNS_BUFFER_BYTES = 4096
+        private const val CACHE_TTL_MS = 60_000L
 
         @Volatile
         var isTunnelActive: Boolean = false
             private set
+
+        private val sessionBlockedDnsCount = AtomicInteger(0)
+        fun getSessionBlockedCount(): Int = sessionBlockedDnsCount.get()
+
+        internal fun patchDnsTransactionId(cachedResponse: ByteArray, queryPacket: ByteArray, dnsOffset: Int): ByteArray {
+            val out = cachedResponse.copyOf()
+            if (out.size >= 2 && dnsOffset + 1 < queryPacket.size) {
+                out[0] = queryPacket[dnsOffset]
+                out[1] = queryPacket[dnsOffset + 1]
+            }
+            return out
+        }
+
+        internal fun extractQuestionKey(packet: ByteArray, dnsOffset: Int, packetLen: Int, domain: String): String {
+            var pos = dnsOffset + 12
+            while (pos < packetLen) {
+                val len = packet[pos].toInt() and 0xFF
+                if (len == 0) {
+                    pos++
+                    break
+                }
+                if ((len and 0xC0) != 0) {
+                    pos += 2
+                    break
+                }
+                pos += 1 + len
+            }
+            val qtype = if (pos + 1 < packetLen) {
+                ((packet[pos].toInt() and 0xFF) shl 8) or (packet[pos + 1].toInt() and 0xFF)
+            } else {
+                1
+            }
+            return "$domain:$qtype"
+        }
+
+        internal fun resolveUpstreamCandidates(
+            primary: InetAddress?,
+            fallback: List<InetAddress>,
+            secondary: InetAddress?
+        ): List<InetAddress> = buildList {
+            primary?.let(::add)
+            fallback.forEach { if (it !in this) add(it) }
+            secondary?.let { if (it !in this) add(it) }
+        }
     }
 
+    private data class CachedDnsEntry(
+        val response: ByteArray,
+        val expiresAtElapsedMs: Long
+    )
+
+    private val lifecycleLock = Any()
     private var vpnInterface: ParcelFileDescriptor? = null
     private var workerThread: Thread? = null
     private var pool: ExecutorService? = null
-    private val upstreamAddress: InetAddress by lazy { InetAddress.getByName(UPSTREAM_DNS) }
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    @Volatile
+    private var fallbackDnsServers: List<InetAddress> = emptyList()
+
+    private val primaryUpstreamAddress: InetAddress? by lazy {
+        runCatching { InetAddress.getByName(UPSTREAM_DNS_PRIMARY) }.getOrNull()
+    }
+    private val secondaryUpstreamAddress: InetAddress? by lazy {
+        runCatching { InetAddress.getByName(UPSTREAM_DNS_SECONDARY) }.getOrNull()
+    }
+
+    private val dnsResponseCache = LruCache<String, CachedDnsEntry>(256)
 
     @Volatile
     private var running = false
@@ -62,74 +141,140 @@ class DnsVpnService : VpnService() {
     }
 
     private fun startVpn() {
-        if (running) return
-        startForegroundNotification()
-        DomainBlocklist.ensureLoaded(this)
+        synchronized(lifecycleLock) {
+            if (running) return
+            startForegroundNotification()
+            DomainBlocklist.ensureLoaded(this)
+            registerUnderlyingNetworkCallback()
 
-        val builder = Builder()
-            .setSession("FocusGuard DNS Shield")
-            // Capture IPv4 DNS
-            .addAddress("10.0.0.2", 32)
-            .addDnsServer("10.0.0.1")
-            .addRoute("10.0.0.1", 32)
-            // Capture IPv6 DNS (prevents carrier IPv6 DNS leaks on 4G/5G/Wi-Fi)
-            .addAddress("fd00:1:fd00::2", 128)
-            .addDnsServer("fd00:1:fd00::1")
-            .addRoute("fd00:1:fd00::1", 128)
-            // Blackhole hardcoded DoH/DoT resolver IPs so Chrome falls back to local DNS
-            .addRoute("8.8.8.8", 32)
-            .addRoute("8.8.4.4", 32)
-            .addRoute("1.0.0.1", 32)
-            .addRoute("9.9.9.9", 32)
-            .addRoute("149.112.112.112", 32)
-            .addRoute("208.67.222.222", 32)
-            .addRoute("208.67.220.220", 32)
-            .addRoute("94.140.14.14", 32)
-            .addRoute("94.140.15.15", 32)
-            .addRoute("2001:4860:4860::8888", 128)
-            .addRoute("2001:4860:4860::8844", 128)
-            .addRoute("2606:4700:4700::1001", 128)
-            .addRoute("2620:fe::fe", 128)
-            .addRoute("2620:fe::9", 128)
-            .setMtu(1280)
-            .setBlocking(true)
+            val builder = Builder()
+                .setSession("FocusGuard DNS Shield")
+                // Capture IPv4 DNS
+                .addAddress("10.0.0.2", 32)
+                .addDnsServer(TUNNEL_DNS_V4)
+                .addRoute(TUNNEL_DNS_V4, 32)
+                // Capture IPv6 DNS (prevents carrier IPv6 DNS leaks on 4G/5G/Wi-Fi)
+                .addAddress("fd00:1:fd00::2", 128)
+                .addDnsServer(TUNNEL_DNS_V6)
+                .addRoute(TUNNEL_DNS_V6, 128)
+                // Blackhole hardcoded DoH/DoT resolver IPs so browsers fall back to local DNS
+                .addRoute("8.8.8.8", 32)
+                .addRoute("8.8.4.4", 32)
+                .addRoute("1.0.0.1", 32)
+                .addRoute("149.112.112.112", 32)
+                .addRoute("208.67.222.222", 32)
+                .addRoute("208.67.220.220", 32)
+                .addRoute("94.140.14.14", 32)
+                .addRoute("94.140.15.15", 32)
+                .addRoute("2001:4860:4860::8888", 128)
+                .addRoute("2001:4860:4860::8844", 128)
+                .addRoute("2606:4700:4700::1001", 128)
+                .addRoute("2620:fe::fe", 128)
+                .addRoute("2620:fe::9", 128)
+                .setMtu(1280)
+                .setBlocking(true)
 
-        try {
-            builder.addDisallowedApplication(packageName)
-        } catch (_: Exception) {
+            runCatching { builder.addDisallowedApplication(packageName) }
+
+            val established = runCatching { builder.establish() }.getOrNull()
+            finishStartWithInterface(established)
         }
-
-        val established = runCatching { builder.establish() }.getOrNull()
-        finishStartWithInterface(established)
     }
 
     internal fun finishStartWithInterface(established: ParcelFileDescriptor?) {
-        if (established == null) {
-            isTunnelActive = false
-            running = false
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return
-        }
-        vpnInterface = established
-        FocusPrefs.setVpnEnabled(this, true)
-        running = true
-        isTunnelActive = true
-        pool = Executors.newFixedThreadPool(8)
+        synchronized(lifecycleLock) {
+            if (established == null) {
+                isTunnelActive = false
+                running = false
+                unregisterUnderlyingNetworkCallback()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return
+            }
+            vpnInterface = established
+            FocusPrefs.setVpnEnabled(this, true)
+            running = true
+            isTunnelActive = true
+            pool = ThreadPoolExecutor(
+                4,
+                8,
+                30L,
+                TimeUnit.SECONDS,
+                ArrayBlockingQueue(64),
+                ThreadPoolExecutor.DiscardOldestPolicy()
+            )
 
-        workerThread = Thread {
-            runPacketLoop()
-        }.apply {
-            name = "FocusGuardDnsLoop"
-            start()
+            workerThread = Thread {
+                runPacketLoop()
+            }.apply {
+                name = "FocusGuardDnsLoop"
+                start()
+            }
         }
+    }
+
+    private fun registerUnderlyingNetworkCallback() {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        if (networkCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                updateFallbackDnsFromNetwork(cm, network)
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                refreshFallbackDns(linkProperties)
+            }
+
+            override fun onLost(network: Network) {
+                val active = cm.activeNetwork
+                if (active != null) {
+                    updateFallbackDnsFromNetwork(cm, active)
+                } else {
+                    fallbackDnsServers = emptyList()
+                }
+            }
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        runCatching {
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+            cm.activeNetwork?.let { updateFallbackDnsFromNetwork(cm, it) }
+        }
+    }
+
+    private fun unregisterUnderlyingNetworkCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        runCatching { cm.unregisterNetworkCallback(callback) }
+    }
+
+    private fun updateFallbackDnsFromNetwork(cm: ConnectivityManager, network: Network) {
+        val caps = runCatching { cm.getNetworkCapabilities(network) }.getOrNull() ?: return
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) return
+        val lp = runCatching { cm.getLinkProperties(network) }.getOrNull() ?: return
+        refreshFallbackDns(lp)
+    }
+
+    private fun refreshFallbackDns(linkProperties: LinkProperties) {
+        val filtered = linkProperties.dnsServers
+            .filter { addr ->
+                !addr.isLoopbackAddress &&
+                    addr.hostAddress != TUNNEL_DNS_V4 &&
+                    addr.hostAddress != TUNNEL_DNS_V6
+            }
+            .sortedByDescending { it is Inet4Address }
+        fallbackDnsServers = filtered
     }
 
     private fun runPacketLoop() {
         val pfd = vpnInterface ?: return
         val input = FileInputStream(pfd.fileDescriptor)
         val output = FileOutputStream(pfd.fileDescriptor)
-        val buffer = ByteArray(2048)
+        val buffer = ByteArray(DNS_BUFFER_BYTES)
 
         while (running) {
             val length = try {
@@ -150,7 +295,7 @@ class DnsVpnService : VpnService() {
 
     private fun handleIpv4Packet(buffer: ByteArray, length: Int, output: FileOutputStream) {
         val ihl = (buffer[0].toInt() and 0x0F) * 4
-        if (length < ihl + 8) return
+        if (ihl < 20 || length < ihl + 8) return
 
         val protocol = buffer[9].toInt() and 0xFF
         if (protocol != 17) return // Drop TCP/non-UDP (blocks DoH over HTTPS to 8.8.8.8/1.0.0.1)
@@ -167,18 +312,23 @@ class DnsVpnService : VpnService() {
         val domain = parseQueryDomain(packetCopy, dnsOffset, length)
 
         if (domain != null && DomainBlocklist.isBlocked(this, domain)) {
+            sessionBlockedDnsCount.incrementAndGet()
+            FocusStatsStore.recordDnsBlocked(this)
             val nxDomainDns = buildNxDomainPayload(packetCopy, dnsOffset, length)
             val responsePacket = buildIpv4UdpResponse(packetCopy, srcPort, dstPort, nxDomainDns)
-            synchronized(output) {
-                try {
-                    output.write(responsePacket)
-                } catch (_: Exception) {
-                }
-            }
-        } else {
-            pool?.execute {
-                forwardUpstreamIpv4(packetCopy, srcPort, dstPort, dnsOffset, dnsLength, output)
-            }
+            writePacket(output, responsePacket)
+            return
+        }
+
+        val cacheKey = domain?.let { extractQuestionKey(packetCopy, dnsOffset, length, it) }
+        val cached = cacheKey?.let { getCachedDnsResponse(it, packetCopy, dnsOffset) }
+        if (cached != null) {
+            writePacket(output, buildIpv4UdpResponse(packetCopy, srcPort, dstPort, cached))
+            return
+        }
+
+        enqueueForwardTask {
+            forwardUpstreamIpv4(packetCopy, srcPort, dstPort, dnsOffset, dnsLength, cacheKey, output)
         }
     }
 
@@ -199,18 +349,63 @@ class DnsVpnService : VpnService() {
         val domain = parseQueryDomain(packetCopy, dnsOffset, length)
 
         if (domain != null && DomainBlocklist.isBlocked(this, domain)) {
+            sessionBlockedDnsCount.incrementAndGet()
+            FocusStatsStore.recordDnsBlocked(this)
             val nxDomainDns = buildNxDomainPayload(packetCopy, dnsOffset, length)
             val responsePacket = buildIpv6UdpResponse(packetCopy, srcPort, dstPort, nxDomainDns)
-            synchronized(output) {
-                try {
-                    output.write(responsePacket)
-                } catch (_: Exception) {
-                }
+            writePacket(output, responsePacket)
+            return
+        }
+
+        val cacheKey = domain?.let { extractQuestionKey(packetCopy, dnsOffset, length, it) }
+        val cached = cacheKey?.let { getCachedDnsResponse(it, packetCopy, dnsOffset) }
+        if (cached != null) {
+            writePacket(output, buildIpv6UdpResponse(packetCopy, srcPort, dstPort, cached))
+            return
+        }
+
+        enqueueForwardTask {
+            forwardUpstreamIpv6(packetCopy, srcPort, dstPort, dnsOffset, dnsLength, cacheKey, output)
+        }
+    }
+
+    private fun enqueueForwardTask(task: () -> Unit) {
+        val executor = pool ?: return
+        if (!running || executor.isShutdown) return
+        try {
+            executor.execute(task)
+        } catch (_: RejectedExecutionException) {
+        }
+    }
+
+    private fun writePacket(output: FileOutputStream, responsePacket: ByteArray) {
+        synchronized(output) {
+            try {
+                output.write(responsePacket)
+            } catch (_: Exception) {
             }
-        } else {
-            pool?.execute {
-                forwardUpstreamIpv6(packetCopy, srcPort, dstPort, dnsOffset, dnsLength, output)
-            }
+        }
+    }
+
+    private fun getCachedDnsResponse(key: String, queryPacket: ByteArray, dnsOffset: Int): ByteArray? {
+        val entry = synchronized(dnsResponseCache) { dnsResponseCache.get(key) } ?: return null
+        if (SystemClock.elapsedRealtime() >= entry.expiresAtElapsedMs) {
+            synchronized(dnsResponseCache) { dnsResponseCache.remove(key) }
+            return null
+        }
+        return patchDnsTransactionId(entry.response, queryPacket, dnsOffset)
+    }
+
+    private fun cacheDnsResponse(key: String?, response: ByteArray) {
+        if (key == null || response.size < 12) return
+        // Cache only NOERROR responses (rcode == 0).
+        val rcode = response[3].toInt() and 0x0F
+        if (rcode != 0) return
+        synchronized(dnsResponseCache) {
+            dnsResponseCache.put(
+                key,
+                CachedDnsEntry(response.copyOf(), SystemClock.elapsedRealtime() + CACHE_TTL_MS)
+            )
         }
     }
 
@@ -243,24 +438,35 @@ class DnsVpnService : VpnService() {
         return dns
     }
 
+    private fun upstreamCandidates(): List<InetAddress> {
+        return resolveUpstreamCandidates(
+            primary = primaryUpstreamAddress,
+            fallback = fallbackDnsServers,
+            secondary = secondaryUpstreamAddress
+        )
+    }
+
     private fun queryUpstreamResolver(origPacket: ByteArray, dnsOffset: Int, dnsLength: Int): ByteArray? {
-        var socket: DatagramSocket? = null
-        return try {
-            socket = DatagramSocket()
-            protect(socket)
-            socket.soTimeout = 3000
-
-            socket.send(DatagramPacket(origPacket, dnsOffset, dnsLength, upstreamAddress, 53))
-
-            val respBuf = ByteArray(1500)
-            val inPkt = DatagramPacket(respBuf, respBuf.size)
-            socket.receive(inPkt)
-            respBuf.copyOf(inPkt.length)
-        } catch (_: Exception) {
-            null
-        } finally {
-            socket?.close()
+        val candidates = upstreamCandidates()
+        val respBuf = ByteArray(DNS_BUFFER_BYTES)
+        for (upstream in candidates) {
+            if (!running) return null
+            var socket: DatagramSocket? = null
+            try {
+                socket = DatagramSocket()
+                protect(socket)
+                socket.soTimeout = 1800
+                socket.send(DatagramPacket(origPacket, dnsOffset, dnsLength, upstream, 53))
+                val inPkt = DatagramPacket(respBuf, respBuf.size)
+                socket.receive(inPkt)
+                return respBuf.copyOf(inPkt.length)
+            } catch (_: Exception) {
+                // Fall back to next active-network or secondary resolver.
+            } finally {
+                socket?.close()
+            }
         }
+        return null
     }
 
     private fun forwardUpstreamIpv4(
@@ -269,16 +475,12 @@ class DnsVpnService : VpnService() {
         dstPort: Int,
         dnsOffset: Int,
         dnsLength: Int,
+        cacheKey: String?,
         output: FileOutputStream
     ) {
         val dnsResp = queryUpstreamResolver(origPacket, dnsOffset, dnsLength) ?: return
-        val responsePacket = buildIpv4UdpResponse(origPacket, srcPort, dstPort, dnsResp)
-        synchronized(output) {
-            try {
-                output.write(responsePacket)
-            } catch (_: Exception) {
-            }
-        }
+        cacheDnsResponse(cacheKey, dnsResp)
+        writePacket(output, buildIpv4UdpResponse(origPacket, srcPort, dstPort, dnsResp))
     }
 
     private fun forwardUpstreamIpv6(
@@ -287,16 +489,12 @@ class DnsVpnService : VpnService() {
         dstPort: Int,
         dnsOffset: Int,
         dnsLength: Int,
+        cacheKey: String?,
         output: FileOutputStream
     ) {
         val dnsResp = queryUpstreamResolver(origPacket, dnsOffset, dnsLength) ?: return
-        val responsePacket = buildIpv6UdpResponse(origPacket, srcPort, dstPort, dnsResp)
-        synchronized(output) {
-            try {
-                output.write(responsePacket)
-            } catch (_: Exception) {
-            }
-        }
+        cacheDnsResponse(cacheKey, dnsResp)
+        writePacket(output, buildIpv6UdpResponse(origPacket, srcPort, dstPort, dnsResp))
     }
 
     private fun buildIpv4UdpResponse(
@@ -420,22 +618,23 @@ class DnsVpnService : VpnService() {
     }
 
     private fun stopVpn(userRequested: Boolean = false) {
-        running = false
-        isTunnelActive = false
-        if (userRequested) {
-            FocusPrefs.setVpnEnabled(this, false)
+        synchronized(lifecycleLock) {
+            running = false
+            isTunnelActive = false
+            if (userRequested) {
+                FocusPrefs.setVpnEnabled(this, false)
+            }
+            unregisterUnderlyingNetworkCallback()
+            workerThread?.interrupt()
+            workerThread = null
+            runCatching { vpnInterface?.close() }
+            vpnInterface = null
+            pool?.shutdownNow()
+            pool = null
+            synchronized(dnsResponseCache) { dnsResponseCache.evictAll() }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
         }
-        workerThread?.interrupt()
-        workerThread = null
-        try {
-            vpnInterface?.close()
-        } catch (_: Exception) {
-        }
-        vpnInterface = null
-        pool?.shutdownNow()
-        pool = null
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     override fun onRevoke() {

@@ -173,4 +173,17 @@ class LockPolicyTest {
         )
         assertEquals(Instant.parse("2026-11-01T06:00:00Z"), result.endsAt)
     }
+
+    @Test fun emptyScheduledPackagesNeverBlocksOrLocks() {
+        val result = LockPolicy.evaluate(
+            input(
+                now = "2026-11-17T12:00:00",
+                start = 8 * 60,
+                end = 8 * 60,
+                scheduledPackages = emptySet()
+            )
+        )
+        assertEquals(LockAction.ALLOW, result.action)
+        assertEquals(LockReason.NONE, result.reason)
+    }
 }

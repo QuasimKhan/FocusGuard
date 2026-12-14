@@ -18,8 +18,11 @@ object FocusPrefs {
     // Strict Lock & Cooldown Keys
     private const val KEY_LOCK_STATE = "lock_state"
     private const val KEY_COOLDOWN_DURATION_MS = "cooldown_duration_ms"
+    private const val KEY_COOLDOWN_LAST_REMAINING_MS = "cooldown_last_remaining_ms"
     private const val KEY_UNLOCK_WALL_MS = "unlock_wall_ms"
     private const val KEY_UNLOCK_START_ELAPSED_MS = "unlock_start_elapsed_ms"
+    private const val KEY_CLOCK_BASELINE_WALL_MS = "clock_baseline_wall_ms"
+    private const val KEY_CLOCK_BASELINE_ELAPSED_MS = "clock_baseline_elapsed_ms"
 
     // Daily Study Schedule Keys
     private const val KEY_SCHEDULE_ENABLED = "schedule_enabled"
@@ -31,7 +34,11 @@ object FocusPrefs {
 
     // Pomodoro & Daily Stats Keys
     private const val KEY_POMO_END_ELAPSED_MS = "pomo_end_elapsed_ms"
+    private const val KEY_POMO_START_ELAPSED_MS = "pomo_start_elapsed_ms"
+    private const val KEY_POMO_END_WALL_MS = "pomo_end_wall_ms"
     private const val KEY_POMO_PLANNED_MINS = "pomo_planned_mins"
+    private const val KEY_POMO_PHASE = "pomo_phase"
+    private const val KEY_POMO_SUBJECT = "pomo_subject"
     private const val KEY_POMO_LOCK_ENABLED = "pomo_lock_enabled"
     private const val KEY_STATS_DATE = "stats_date"
     private const val KEY_TODAY_FOCUSED_MINS = "today_focused_mins"
@@ -43,6 +50,11 @@ object FocusPrefs {
     private const val KEY_AUTO_START_ACK = "auto_start_acknowledged"
     private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
     private const val KEY_NOTIF_PERMISSION_ASKED = "notif_permission_asked"
+    private const val KEY_BANKING_PAUSE_END_WALL_MS = "banking_pause_end_wall_ms"
+    private const val KEY_HYBRID_FALLBACK_ENABLED = "hybrid_fallback_enabled"
+
+    const val POMO_PHASE_FOCUS = 0
+    const val POMO_PHASE_BREAK = 1
 
     const val LOCK_UNLOCKED = 0
     const val LOCK_ENGAGED = 1
@@ -80,6 +92,7 @@ object FocusPrefs {
     fun setShortsBlocked(context: Context, blocked: Boolean) {
         if (!blocked && isProtectionLocked(context)) return
         prefs(context).edit().putBoolean(KEY_BLOCK_SHORTS, blocked).apply()
+        FocusAccessibilityService.requestScopeAndWindowRefresh(context)
     }
 
     fun isVpnEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_VPN_ENABLED, false)
@@ -129,6 +142,7 @@ object FocusPrefs {
                 .putStringSet(KEY_BLOCKED_PACKAGES, blocked)
                 .putStringSet(KEY_PAUSED_PACKAGES, paused)
                 .apply()
+        FocusAccessibilityService.requestScopeAndWindowRefresh(context)
     }
 
     fun grantTemporaryPass(packageName: String, durationMs: Long = 5 * 60_000L) {
@@ -179,7 +193,9 @@ object FocusPrefs {
     fun setScheduleEnabled(context: Context, enabled: Boolean) {
         if (!enabled && isProtectionLocked(context)) return
         prefs(context).edit().putBoolean(KEY_SCHEDULE_ENABLED, enabled).apply()
+        StudentPlannerStore.syncPrimaryLegacySlot(context)
         ScheduleCoordinator.reschedule(context)
+        FocusAccessibilityService.requestScopeAndWindowRefresh(context)
     }
 
     fun getScheduleStartMinutes(context: Context): Int =
@@ -192,6 +208,7 @@ object FocusPrefs {
         if (isProtectionLocked(context)) return
         val key = if (isStart) KEY_SCHEDULE_START_MIN else KEY_SCHEDULE_END_MIN
         prefs(context).edit().putInt(key, minutes.coerceIn(0, 1439)).apply()
+        StudentPlannerStore.syncPrimaryLegacySlot(context)
         ScheduleCoordinator.reschedule(context)
     }
 
@@ -213,7 +230,9 @@ object FocusPrefs {
                     packages.toSet()
                 }
         prefs(context).edit().putStringSet(KEY_SCHEDULED_PACKAGES, finalPackages).apply()
+        StudentPlannerStore.syncPrimaryLegacySlot(context)
         ScheduleCoordinator.reschedule(context)
+        FocusAccessibilityService.requestScopeAndWindowRefresh(context)
     }
 
     fun adjustScheduleMinutes(context: Context, isStart: Boolean, deltaMinutes: Int) {
@@ -222,6 +241,7 @@ object FocusPrefs {
         val current = prefs(context).getInt(key, if (isStart) 360 else 1320)
         val updated = ((current + deltaMinutes) % 1440 + 1440) % 1440
         prefs(context).edit().putInt(key, updated).apply()
+        StudentPlannerStore.syncPrimaryLegacySlot(context)
         ScheduleCoordinator.reschedule(context)
     }
 
@@ -250,17 +270,22 @@ object FocusPrefs {
             }
 
     fun isStudyWindowCurrentlyActive(context: Context): Boolean {
-        if (!isScheduleEnabled(context)) return false
-        val start = getScheduleStartMinutes(context)
-        val end = getScheduleEndMinutes(context)
-        val now = LocalTime.now()
-        val nowMins = now.hour * 60 + now.minute
-
-        return when {
-            start == end -> true
-            start < end -> nowMins in start until end
-            else -> nowMins >= start || nowMins < end
+        val legacyActive = if (isScheduleEnabled(context) && getScheduledPackages(context).isNotEmpty()) {
+            val start = getScheduleStartMinutes(context)
+            val end = getScheduleEndMinutes(context)
+            val now = LocalTime.now()
+            val nowMins = now.hour * 60 + now.minute
+            when {
+                start == end -> true
+                start < end -> nowMins in start until end
+                else -> nowMins >= start || nowMins < end
+            }
+        } else {
+            false
         }
+        if (legacyActive) return true
+        val slots = StudentPlannerStore.getScheduleSlots(context)
+        return ScheduleSlotEvaluator.isAnySlotCurrentlyActive(slots)
     }
 
     // --- Pomodoro Deep-Work Timer ---
@@ -271,38 +296,99 @@ object FocusPrefs {
     fun setPomodoroLockEnabled(context: Context, enabled: Boolean) {
         if (!enabled && isPomodoroLockCurrentlyActive(context)) return
         prefs(context).edit().putBoolean(KEY_POMO_LOCK_ENABLED, enabled).apply()
+        mirrorRebootState(context)
     }
 
-    fun startPomodoro(context: Context, minutes: Int) =
-            synchronized(pomodoroLock) {
-                val endElapsed = SystemClock.elapsedRealtime() + minutes * 60_000L
-                prefs(context)
-                        .edit()
-                        .putLong(KEY_POMO_END_ELAPSED_MS, endElapsed)
-                        .putInt(KEY_POMO_PLANNED_MINS, minutes)
-                        .apply()
-            }
+    fun getPomodoroPlannedMinutes(context: Context): Int =
+            prefs(context).getInt(KEY_POMO_PLANNED_MINS, 25).coerceAtLeast(1)
 
-    fun stopPomodoro(context: Context) =
-            synchronized(pomodoroLock) {
-                if (isPomodoroLockCurrentlyActive(context)) return@synchronized
-                prefs(context).edit().putLong(KEY_POMO_END_ELAPSED_MS, 0L).apply()
-            }
+    fun getPomodoroPhase(context: Context): Int =
+            prefs(context).getInt(KEY_POMO_PHASE, POMO_PHASE_FOCUS)
 
+    fun getPomodoroSubject(context: Context): String =
+            prefs(context).getString(KEY_POMO_SUBJECT, "").orEmpty()
+
+    fun startPomodoro(
+            context: Context,
+            minutes: Int,
+            phase: Int = POMO_PHASE_FOCUS,
+            subject: String = ""
+    ) {
+        val clampedMins = minutes.coerceAtLeast(1)
+        val durationMs = clampedMins * 60_000L
+        val endWall = System.currentTimeMillis() + durationMs
+        synchronized(pomodoroLock) {
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val endElapsed = nowElapsed + durationMs
+            prefs(context)
+                    .edit()
+                    .putLong(KEY_POMO_START_ELAPSED_MS, nowElapsed)
+                    .putLong(KEY_POMO_END_ELAPSED_MS, endElapsed)
+                    .putLong(KEY_POMO_END_WALL_MS, endWall)
+                    .putInt(KEY_POMO_PLANNED_MINS, clampedMins)
+                    .putInt(KEY_POMO_PHASE, phase)
+                    .putString(KEY_POMO_SUBJECT, subject.trim())
+                    .commit()
+        }
+        mirrorRebootState(context)
+        ScheduleCoordinator.schedulePomodoroBoundary(context, endWall)
+        FocusAccessibilityService.requestActiveWindowReevaluation()
+    }
+
+    fun stopPomodoro(context: Context) {
+        val stopped = synchronized(pomodoroLock) {
+            if (isPomodoroLockCurrentlyActive(context)) return@synchronized false
+            prefs(context)
+                    .edit()
+                    .putLong(KEY_POMO_END_ELAPSED_MS, 0L)
+                    .putLong(KEY_POMO_END_WALL_MS, 0L)
+                    .putLong(KEY_POMO_START_ELAPSED_MS, 0L)
+                    .commit()
+            true
+        }
+        if (stopped) {
+            ScheduleCoordinator.cancelPomodoroBoundary(context)
+            mirrorRebootState(context)
+            FocusAccessibilityService.requestActiveWindowReevaluation()
+        }
+    }
+
+    /** Returns remaining timer ms, completing and recording the session once if expired. */
     fun getPomodoroRemainingMs(context: Context): Long =
             synchronized(pomodoroLock) {
                 val p = prefs(context)
                 val endElapsed = p.getLong(KEY_POMO_END_ELAPSED_MS, 0L)
-                if (endElapsed <= 0L) return@synchronized 0L
+                val endWall = p.getLong(KEY_POMO_END_WALL_MS, 0L)
+                if (endElapsed <= 0L && endWall <= 0L) return@synchronized 0L
 
-                val now = SystemClock.elapsedRealtime()
-                val remaining = endElapsed - now
+                val startElapsed = p.getLong(KEY_POMO_START_ELAPSED_MS, 0L)
+                val planned = p.getInt(KEY_POMO_PLANNED_MINS, 25).coerceAtLeast(1)
+                val maxDurationMs = planned * 60_000L
+                val nowElapsed = SystemClock.elapsedRealtime()
+
+                val remaining = if (endElapsed > 0L && nowElapsed >= startElapsed) {
+                    endElapsed - nowElapsed
+                } else if (endWall > 0L) {
+                    (endWall - System.currentTimeMillis()).coerceAtMost(maxDurationMs)
+                } else {
+                    0L
+                }
+
                 if (remaining <= 0L) {
-                    val planned = p.getInt(KEY_POMO_PLANNED_MINS, 25)
-                    recordCompletedSession(context, planned)
-                    p.edit().putLong(KEY_POMO_END_ELAPSED_MS, 0L).commit()
+                    val phase = p.getInt(KEY_POMO_PHASE, POMO_PHASE_FOCUS)
+                    val subject = p.getString(KEY_POMO_SUBJECT, "").orEmpty()
+                    if (phase == POMO_PHASE_FOCUS) {
+                        recordCompletedSession(context, planned, subject)
+                    }
+                    p.edit()
+                            .putLong(KEY_POMO_END_ELAPSED_MS, 0L)
+                            .putLong(KEY_POMO_END_WALL_MS, 0L)
+                            .putLong(KEY_POMO_START_ELAPSED_MS, 0L)
+                            .commit()
+                    mirrorRebootState(context)
                     return@synchronized 0L
                 }
+                mirrorRebootState(context)
                 remaining
             }
 
@@ -311,7 +397,7 @@ object FocusPrefs {
     fun isPomodoroLockCurrentlyActive(context: Context): Boolean =
             isPomodoroLockEnabled(context) && isPomodoroRunning(context)
 
-    private fun recordCompletedSession(context: Context, minutes: Int) {
+    private fun recordCompletedSession(context: Context, minutes: Int, subject: String = "") {
         val p = prefs(context)
         val today = LocalDate.now().toString()
         val savedDate = p.getString(KEY_STATS_DATE, today)
@@ -323,6 +409,7 @@ object FocusPrefs {
                 .putInt(KEY_TODAY_FOCUSED_MINS, prevMins + minutes)
                 .putInt(KEY_TODAY_SESSIONS, prevSessions + 1)
                 .apply()
+        FocusStatsStore.recordFocusSession(context, minutes, subject)
     }
 
     fun getTodayFocusedMinutes(context: Context): Int {
@@ -343,8 +430,8 @@ object FocusPrefs {
 
     // --- Anti-Cheat Strict Lock & Cooldown State Machine ---
 
-    fun engageStrictLock(context: Context, cooldownMinutes: Int) =
-            synchronized(cooldownLock) {
+    fun engageStrictLock(context: Context, cooldownMinutes: Int) {
+        synchronized(cooldownLock) {
                 val durationMs = cooldownMinutes * 60_000L
                 prefs(context)
                         .edit()
@@ -353,18 +440,26 @@ object FocusPrefs {
                         .putLong(KEY_UNLOCK_WALL_MS, 0L)
                         .putLong(KEY_UNLOCK_START_ELAPSED_MS, 0L)
                         .apply()
-            }
+        }
+        mirrorRebootState(context)
+    }
 
     fun requestUnlock(context: Context) =
             synchronized(cooldownLock) {
                 val p = prefs(context)
                 if (p.getInt(KEY_LOCK_STATE, LOCK_UNLOCKED) != LOCK_ENGAGED) return@synchronized
                 val durationMs = p.getLong(KEY_COOLDOWN_DURATION_MS, 60 * 60_000L)
+                val nowWall = System.currentTimeMillis()
+                val nowElapsed = SystemClock.elapsedRealtime()
                 p.edit()
                         .putInt(KEY_LOCK_STATE, LOCK_COOLING_DOWN)
-                        .putLong(KEY_UNLOCK_WALL_MS, System.currentTimeMillis() + durationMs)
-                        .putLong(KEY_UNLOCK_START_ELAPSED_MS, SystemClock.elapsedRealtime())
-                        .apply()
+                        .putLong(KEY_UNLOCK_WALL_MS, nowWall + durationMs)
+                        .putLong(KEY_COOLDOWN_LAST_REMAINING_MS, durationMs)
+                        .putLong(KEY_UNLOCK_START_ELAPSED_MS, nowElapsed)
+                        .putLong(KEY_CLOCK_BASELINE_WALL_MS, nowWall)
+                        .putLong(KEY_CLOCK_BASELINE_ELAPSED_MS, nowElapsed)
+                        .commit()
+                mirrorRebootState(context)
             }
 
     fun cancelUnlockRequest(context: Context) =
@@ -375,25 +470,107 @@ object FocusPrefs {
                 p.edit()
                         .putInt(KEY_LOCK_STATE, LOCK_ENGAGED)
                         .putLong(KEY_UNLOCK_WALL_MS, 0L)
+                        .putLong(KEY_COOLDOWN_LAST_REMAINING_MS, 0L)
                         .putLong(KEY_UNLOCK_START_ELAPSED_MS, 0L)
-                        .apply()
+                        .putLong(KEY_CLOCK_BASELINE_WALL_MS, 0L)
+                        .putLong(KEY_CLOCK_BASELINE_ELAPSED_MS, 0L)
+                        .commit()
+                mirrorRebootState(context)
             }
 
-    fun onDeviceReboot(context: Context) {
+    fun onTimeTamperCheck(context: Context) =
+            synchronized(cooldownLock) {
+                val p = prefs(context)
+                if (p.getInt(KEY_LOCK_STATE, LOCK_UNLOCKED) != LOCK_COOLING_DOWN) return@synchronized
+                val baselineWall = p.getLong(KEY_CLOCK_BASELINE_WALL_MS, 0L)
+                val baselineElapsed = p.getLong(KEY_CLOCK_BASELINE_ELAPSED_MS, 0L)
+                val nowElapsed = SystemClock.elapsedRealtime()
+                if (baselineWall <= 0L || nowElapsed < baselineElapsed) return@synchronized
+
+                val expectedWall = baselineWall + (nowElapsed - baselineElapsed)
+                val actualWall = System.currentTimeMillis()
+                val jumpMs = actualWall - expectedWall
+                if (jumpMs > 120_000L) {
+                    // Compensate unlockWallMs when wall clock is pushed forward before a reboot.
+                    val unlockWall = p.getLong(KEY_UNLOCK_WALL_MS, 0L)
+                    p.edit()
+                            .putLong(KEY_UNLOCK_WALL_MS, unlockWall + jumpMs)
+                            .putLong(KEY_CLOCK_BASELINE_WALL_MS, actualWall)
+                            .putLong(KEY_CLOCK_BASELINE_ELAPSED_MS, nowElapsed)
+                            .commit()
+                    mirrorRebootState(context)
+                }
+            }
+
+    fun onDeviceReboot(context: Context, useDeviceProtectedStorage: Boolean = false) {
+        val p = if (useDeviceProtectedStorage) {
+            deviceProtectedPrefs(context)
+        } else {
+            prefs(context)
+        }
         synchronized(cooldownLock) {
-            val p = prefs(context)
             if (p.getInt(KEY_LOCK_STATE, LOCK_UNLOCKED) == LOCK_COOLING_DOWN) {
+                val durationMs = p.getLong(KEY_COOLDOWN_DURATION_MS, 0L)
                 val wallRemaining =
                         (p.getLong(KEY_UNLOCK_WALL_MS, 0L) - System.currentTimeMillis())
-                                .coerceAtLeast(0L)
+                                .coerceIn(0L, durationMs)
+                val remaining = maxOf(
+                        wallRemaining,
+                        p.getLong(KEY_COOLDOWN_LAST_REMAINING_MS, 0L).coerceIn(0L, durationMs)
+                )
+                val nowWall = System.currentTimeMillis()
+                val nowElapsed = SystemClock.elapsedRealtime()
                 p.edit()
-                        .putLong(KEY_COOLDOWN_DURATION_MS, wallRemaining)
-                        .putLong(KEY_UNLOCK_START_ELAPSED_MS, SystemClock.elapsedRealtime())
-                        .apply()
+                        .putLong(KEY_COOLDOWN_DURATION_MS, remaining)
+                        .putLong(KEY_COOLDOWN_LAST_REMAINING_MS, remaining)
+                        .putLong(KEY_UNLOCK_WALL_MS, nowWall + remaining)
+                        .putLong(KEY_UNLOCK_START_ELAPSED_MS, nowElapsed)
+                        .putLong(KEY_CLOCK_BASELINE_WALL_MS, nowWall)
+                        .putLong(KEY_CLOCK_BASELINE_ELAPSED_MS, nowElapsed)
+                        .commit()
             }
         }
+        var activePomoEndWall = 0L
         synchronized(pomodoroLock) {
-            prefs(context).edit().putLong(KEY_POMO_END_ELAPSED_MS, 0L).apply()
+            val endWall = p.getLong(KEY_POMO_END_WALL_MS, 0L)
+            val plannedMs = p.getInt(KEY_POMO_PLANNED_MINS, 25).coerceAtLeast(1) * 60_000L
+            val lockEnabled = p.getBoolean(KEY_POMO_LOCK_ENABLED, true)
+            if (endWall > 0L && lockEnabled) {
+                val remaining = (endWall - System.currentTimeMillis()).coerceIn(0L, plannedMs)
+                if (remaining > 0L) {
+                    val nowElapsed = SystemClock.elapsedRealtime()
+                    p.edit()
+                            .putLong(KEY_POMO_START_ELAPSED_MS, nowElapsed)
+                            .putLong(KEY_POMO_END_ELAPSED_MS, nowElapsed + remaining)
+                            .commit()
+                    activePomoEndWall = endWall
+                } else {
+                    if (useDeviceProtectedStorage) {
+                        activePomoEndWall = endWall
+                    } else if (p.getInt(KEY_POMO_PHASE, POMO_PHASE_FOCUS) == POMO_PHASE_FOCUS) {
+                        recordCompletedSession(
+                                context,
+                                (plannedMs / 60_000L).toInt(),
+                                p.getString(KEY_POMO_SUBJECT, "").orEmpty()
+                        )
+                    }
+                    p.edit()
+                            .putLong(KEY_POMO_END_ELAPSED_MS, 0L)
+                            .putLong(KEY_POMO_END_WALL_MS, 0L)
+                            .putLong(KEY_POMO_START_ELAPSED_MS, 0L)
+                            .commit()
+                }
+            } else {
+                p.edit()
+                        .putLong(KEY_POMO_END_ELAPSED_MS, 0L)
+                        .putLong(KEY_POMO_END_WALL_MS, 0L)
+                        .putLong(KEY_POMO_START_ELAPSED_MS, 0L)
+                        .commit()
+            }
+        }
+        if (!useDeviceProtectedStorage) mirrorRebootState(context)
+        if (activePomoEndWall > 0L) {
+            ScheduleCoordinator.schedulePomodoroBoundary(context, activePomoEndWall)
         }
     }
 
@@ -402,6 +579,8 @@ object FocusPrefs {
                 val p = prefs(context)
                 if (p.getInt(KEY_LOCK_STATE, LOCK_UNLOCKED) != LOCK_COOLING_DOWN)
                         return@synchronized 0L
+
+                onTimeTamperCheck(context)
 
                 val durationMs = p.getLong(KEY_COOLDOWN_DURATION_MS, 0L)
                 val unlockWallMs = p.getLong(KEY_UNLOCK_WALL_MS, 0L)
@@ -421,12 +600,51 @@ object FocusPrefs {
                     p.edit()
                             .putInt(KEY_LOCK_STATE, LOCK_UNLOCKED)
                             .putLong(KEY_UNLOCK_WALL_MS, 0L)
+                            .putLong(KEY_COOLDOWN_LAST_REMAINING_MS, 0L)
                             .putLong(KEY_UNLOCK_START_ELAPSED_MS, 0L)
+                            .putLong(KEY_CLOCK_BASELINE_WALL_MS, 0L)
+                            .putLong(KEY_CLOCK_BASELINE_ELAPSED_MS, 0L)
                             .commit()
+                    mirrorRebootState(context)
                     return@synchronized 0L
                 }
+                p.edit().putLong(KEY_COOLDOWN_LAST_REMAINING_MS, remaining).apply()
+                mirrorRebootState(context)
                 remaining
             }
+
+    private fun deviceProtectedPrefs(context: Context) =
+            context.createDeviceProtectedStorageContext()
+                    .getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+
+    private fun mirrorRebootState(context: Context) {
+        val source = prefs(context)
+        val editor = deviceProtectedPrefs(context).edit()
+        listOf(
+                KEY_LOCK_STATE,
+                KEY_COOLDOWN_DURATION_MS,
+                KEY_COOLDOWN_LAST_REMAINING_MS,
+                KEY_UNLOCK_WALL_MS,
+                KEY_UNLOCK_START_ELAPSED_MS,
+                KEY_CLOCK_BASELINE_WALL_MS,
+                KEY_CLOCK_BASELINE_ELAPSED_MS,
+                KEY_POMO_END_ELAPSED_MS,
+                KEY_POMO_START_ELAPSED_MS,
+                KEY_POMO_END_WALL_MS,
+                KEY_POMO_PLANNED_MINS,
+                KEY_POMO_PHASE,
+                KEY_POMO_SUBJECT,
+                KEY_POMO_LOCK_ENABLED
+        ).forEach { key ->
+            when (source.all[key]) {
+                is Boolean -> editor.putBoolean(key, source.getBoolean(key, false))
+                is Int -> editor.putInt(key, source.getInt(key, 0))
+                is Long -> editor.putLong(key, source.getLong(key, 0L))
+                is String -> editor.putString(key, source.getString(key, null))
+            }
+        }
+        editor.apply()
+    }
 
     fun getLockState(context: Context): Int =
             synchronized(cooldownLock) {
@@ -503,4 +721,44 @@ object FocusPrefs {
     /** Anti-tamper enforcement is unavailable whenever the master protection switch is off. */
     fun isTamperProtectionActive(context: Context): Boolean =
             isOnboardingCompleted(context) && isMasterActive(context)
+
+    // --- Banking / Travel Pause & Hybrid Usage-Access Fallback ---
+
+    fun isHybridFallbackEnabled(context: Context): Boolean =
+            prefs(context).getBoolean(KEY_HYBRID_FALLBACK_ENABLED, true)
+
+    fun setHybridFallbackEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_HYBRID_FALLBACK_ENABLED, enabled).apply()
+        HybridGuardService.syncWithState(context)
+    }
+
+    fun startBankingPause(context: Context, minutes: Int): Boolean {
+        val allowDuringStrict = PersonalizationPrefs.load(context).allowBankingPauseDuringStrictLock
+        if (isStrictLockActive(context) && !allowDuringStrict) return false
+        val endWall = System.currentTimeMillis() + minutes.coerceIn(5, 60) * 60_000L
+        prefs(context).edit().putLong(KEY_BANKING_PAUSE_END_WALL_MS, endWall).commit()
+        ScheduleCoordinator.scheduleBankingPauseExpiry(context, endWall)
+        FocusAccessibilityService.pauseForBanking()
+        HybridGuardService.syncWithState(context)
+        return true
+    }
+
+    fun clearBankingPause(context: Context) {
+        prefs(context).edit().putLong(KEY_BANKING_PAUSE_END_WALL_MS, 0L).commit()
+        ScheduleCoordinator.cancelBankingPauseExpiry(context)
+        HybridGuardService.syncWithState(context)
+    }
+
+    fun getRemainingBankingPauseMs(context: Context): Long {
+        val endWall = prefs(context).getLong(KEY_BANKING_PAUSE_END_WALL_MS, 0L)
+        if (endWall <= 0L) return 0L
+        val remaining = endWall - System.currentTimeMillis()
+        if (remaining <= 0L) {
+            prefs(context).edit().putLong(KEY_BANKING_PAUSE_END_WALL_MS, 0L).commit()
+            return 0L
+        }
+        return remaining
+    }
+
+    fun isBankingPauseActive(context: Context): Boolean = getRemainingBankingPauseMs(context) > 0L
 }
