@@ -1,257 +1,176 @@
 package com.focusguard.app
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
+import android.app.KeyguardManager
 import android.app.Service
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.Build
-import android.os.Handler
-import android.os.IBinder
-import android.os.Looper
-import android.os.PowerManager
-import android.os.SystemClock
-import java.time.ZonedDateTime
+import android.content.*
+import android.os.*
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import java.util.UUID
+import kotlin.math.abs
 
-/**
- * Lightweight screen-on-only UsageStats + Overlay guard active when the user opts into
- * Hybrid Banking-Safe Mode or temporarily pauses Accessibility for strict railway/payment apps.
- */
 class HybridGuardService : Service() {
-    companion object {
-        private const val CHANNEL_ID = "focusguard_hybrid_guard"
-        private const val NOTIF_ID = 105
-        private const val POLL_INTERVAL_MS = 1000L
-
-        @Volatile
-        var isRunning: Boolean = false
-            private set
-
-        fun shouldRun(context: Context): Boolean {
-            if (!FocusPrefs.isMasterActive(context)) return false
-            if (!UsageAccessMonitor.hasUsageAccess(context) || !UsageAccessMonitor.hasOverlayPermission(context)) {
-                return false
-            }
-            val bankingPauseWithFallback = FocusPrefs.isBankingPauseActive(context)
-            val hybridAlwaysActive = FocusPrefs.isHybridFallbackEnabled(context) && !FocusAccessibilityService.isConnected
-            return bankingPauseWithFallback || hybridAlwaysActive
-        }
-
-        fun syncWithState(context: Context) {
-            val appCtx = context.applicationContext
-            if (shouldRun(appCtx)) {
-                runCatching { appCtx.startForegroundService(Intent(appCtx, HybridGuardService::class.java)) }
-            } else if (isRunning) {
-                runCatching { appCtx.stopService(Intent(appCtx, HybridGuardService::class.java)) }
-            }
-        }
-    }
-
-    private val handler = Handler(Looper.getMainLooper())
-    private var screenInteractive = true
-    private var dismissedTarget: String? = null
-    private var lastForegroundPkg: String? = null
-    private var lastTickElapsed = 0L
-
-    private val overlayController by lazy {
-        InterventionOverlayController(
-            service = this,
-            mainHandler = handler,
-            useSystemAlertOverlay = true,
-            lockDecisionProvider = { pkg -> evaluateLock(pkg) },
-            onReevaluateForeground = { checkForegroundNow() },
-            onExitToHome = { targetPkg ->
-                dismissedTarget = targetPkg
-                val home = Intent(Intent.ACTION_MAIN).apply {
-                    addCategory(Intent.CATEGORY_HOME)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                runCatching { startActivity(home) }
-            },
-            onTemporaryPassGranted = { targetPackage ->
-                FocusPrefs.grantTemporaryPass(targetPackage)
-                dismissedTarget = null
-                checkForegroundNow()
-            },
-            onOpenFocusGuard = {
-                val homeIntent = Intent(this, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                }
-                runCatching { startActivity(homeIntent) }
-            },
-            onOpenStudyApp = {
-                val toolbox = PersonalizationPrefs.load(this).studyToolboxPackages.firstOrNull()
-                val launch = toolbox?.let { packageManager.getLaunchIntentForPackage(it) }
-                    ?: Intent(this, MainActivity::class.java)
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                runCatching { startActivity(launch) }
-            }
-        )
-    }
-
-    private val screenReceiver = object : BroadcastReceiver() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val signal = Channel<Unit>(Channel.CONFLATED)
+    private var tracking: Job? = null
+    private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> {
-                    screenInteractive = false
-                    handler.removeCallbacks(pollRunnable)
-                }
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
-                    screenInteractive = true
-                    lastTickElapsed = SystemClock.elapsedRealtime()
-                    scheduleNextPoll(200L)
-                }
-            }
+            if (intent.action == Intent.ACTION_SCREEN_OFF) intervention.remove()
+            wake()
         }
     }
-
-    private val pollRunnable = object : Runnable {
-        override fun run() {
-            if (!shouldRun(this@HybridGuardService)) {
-                stopSelf()
-                return
-            }
-            if (screenInteractive) {
-                checkForegroundNow()
-                scheduleNextPoll(POLL_INTERVAL_MS)
-            }
-        }
-    }
+    fun wake() { signal.trySend(Unit) }
 
     override fun onCreate() {
         super.onCreate()
-        isRunning = true
-        val pm = getSystemService(PowerManager::class.java)
-        screenInteractive = pm?.isInteractive ?: true
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
+        GuardRuntime.hybrid = this
+        ContextCompat.registerReceiver(this,screen,IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_USER_PRESENT)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(screenReceiver, filter, RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(screenReceiver, filter)
-        }
+        },ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!shouldRun(this)) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
+        try {
+            startForeground(105,FocusNotifier.service(this,false))
+        } catch (_: RuntimeException) {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForegroundNotif()
-        lastTickElapsed = SystemClock.elapsedRealtime()
-        scheduleNextPoll(250L)
+        if (tracking?.isActive != true) tracking = scope.launch {
+            try {
+                repo.initialize().join()
+                monitor()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                GuardRuntime.problem.value = "App protection stopped. Reopen Settings to retry."
+            } finally { stopSelf() }
+        }
+        wake()
         return START_STICKY
     }
 
-    private fun scheduleNextPoll(delayMs: Long) {
-        handler.removeCallbacks(pollRunnable)
-        handler.postDelayed(pollRunnable, delayMs)
-    }
-
-    private fun checkForegroundNow() {
-        if (!FocusPrefs.isMasterActive(this)) {
-            overlayController.removeInterventionOverlay()
-            return
-        }
-        val fg = UsageAccessMonitor.currentForegroundPackage(this, lookbackMs = 12_000L) ?: return
-        if (fg == packageName || BuiltInCompatibilityPackages.contains(fg)) {
-            overlayController.removeInterventionOverlay()
-            dismissedTarget = null
-            lastForegroundPkg = fg
-            return
-        }
-
-        val nowElapsed = SystemClock.elapsedRealtime()
-        if (lastForegroundPkg == fg && lastTickElapsed > 0L && nowElapsed > lastTickElapsed) {
-            val delta = (nowElapsed - lastTickElapsed).coerceAtMost(5_000L)
-            if (fg !in AccessibilityServiceScopeBuilder.launcherPackages) {
-                FocusStatsStore.recordDistractionUsage(this, fg, delta)
+    private suspend fun monitor() {
+        val power = getSystemService(PowerManager::class.java)
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        var tracker = ForegroundTracker(Build.VERSION.SDK_INT >= 29)
+        var last: Now? = null
+        var lastVisit = -1L
+        var lastPkg: String? = null
+        var switchedAt = 0L
+        var missingSince = 0L
+        var notice: String? = null
+        var lastWrite = 0L
+        var refreshRolesAt = 0L
+        val pending = mutableListOf<ObservedInterval>()
+        val instance = UUID.randomUUID().mostSignificantBits
+        while (currentCoroutineContext().isActive) {
+            val base = repo.state.value ?: return
+            if (!base.settings.master || !base.runtime.ready || !UsageAccessMonitor.hasUsageAccess(this)) return
+            if (!power.isInteractive || keyguard.isKeyguardLocked) {
+                last = null
+                lastPkg = null
+                GuardRuntime.foreground = null
+                withContext(Dispatchers.Main) { intervention.remove() }
+                signal.receive()
+                continue
             }
-        }
-        lastForegroundPkg = fg
-        lastTickElapsed = nowElapsed
-
-        dismissedTarget = InterventionOverlayRules.clearDismissalAfterFocusChange(dismissedTarget, fg)
-        val decision = evaluateLock(fg)
-        if (decision.action == LockAction.BLOCK || decision.action == LockAction.PAUSE) {
-            if (!InterventionOverlayRules.isDismissedFor(fg, dismissedTarget)) {
-                overlayController.showInterventionOverlay(fg, decision)
+            val now = repo.now()
+            val before = last
+            val reset = before == null || abs(now.wall - before.wall - (now.elapsed - before.elapsed)) > 2000
+            if (reset) tracker = ForegroundTracker(Build.VERSION.SDK_INT >= 29)
+            val start = if (reset) now.wall - 3600000 else before!!.wall - 1500
+            val events = UsageAccessMonitor.query(this,start,now.wall)
+            if (now.elapsed >= refreshRolesAt) {
+                ProtectedApps.refresh(this)
+                refreshRolesAt = now.elapsed + 60000L
             }
-        } else if (overlayController.overlayTarget == fg) {
-            overlayController.removeInterventionOverlay()
+            if (events != null) pending += tracker.accept(events,now.wall)
+            else tracker = ForegroundTracker(Build.VERSION.SDK_INT >= 29)
+            val active = if (events == null) null else tracker.current
+            GuardRuntime.guard.value = events != null
+            val state = repo.reconcile()
+            val pkg = active?.pkg
+            GuardRuntime.foreground = pkg
+            if (pkg == null) {
+                if (missingSince == 0L) missingSince = now.elapsed
+                if (now.elapsed - missingSince > 1500L) withContext(Dispatchers.Main) { intervention.remove() }
+            } else {
+                missingSince = 0L
+                val changed = tracker.epoch != lastVisit || lastPkg != pkg || reset
+                if (changed) {
+                    switchedAt = now.elapsed
+                    lastVisit = tracker.epoch
+                }
+                val policy = GuardRuntime.decision(pkg,state,now)
+                val protected = ProtectedApps.contains(pkg)
+                val watch = SettingsTamperGuard.matches(active,state,now.elapsed < GuardRuntime.repairUntil)
+                if (!watch) notice = null
+                val visit = instance xor tracker.epoch
+                withContext(Dispatchers.Main.immediate) {
+                    val overlay = intervention
+                    val scoped = GuardRuntime.accessibility
+                    if (overlay.target != pkg) overlay.remove()
+                    if (protected) {
+                        overlay.remove()
+                        if (watch && notice != active.activity) {
+                            notice = active.activity
+                            GuardRuntime.problem.value = "Strict Lock is active. Open Settings in FocusGuard to begin unlocking."
+                            FocusNotifier.reminder(this@HybridGuardService,"Strict Lock is active. You can start the wait timer in Settings.")
+                        }
+                    } else if (policy.action != LockAction.ALLOW) {
+                        val bounds = if (tracker.multiple) scoped?.verifiedBounds(pkg) else null
+                        if (tracker.multiple && bounds == null) {
+                            overlay.remove()
+                            GuardRuntime.problem.value = "Can’t confirm the focused pane. Return to full screen for app protection."
+                        } else {
+                            GuardRuntime.show(this@HybridGuardService,pkg,policy,bounds,visit = visit)
+                        }
+                    } else {
+                        if (overlay.domain == null) overlay.remove()
+                        scoped?.inspect(pkg)
+                    }
+                }
+                if (!protected && !changed && pkg in state.settings.modes && state.settings.nudges && now.elapsed - switchedAt >= 900000 &&
+                        (now.elapsed - state.runtime.lastNudge >= 1200000 || state.runtime.lastNudge !in 1..now.elapsed)) {
+                        repo.update { s,t -> s.copy(runtime=s.runtime.copy(lastNudge=t.elapsed)) }
+                        FocusNotifier.reminder(this,"You’ve been here for 15 minutes. Ready for a focus session?")
+                }
+            }
+            if (pending.isNotEmpty() && (now.elapsed - lastWrite >= 800L || pkg != lastPkg)) {
+                repo.transact { current,_ ->
+                    pending.fold(current) { result, interval ->
+                        val at = java.time.Instant.ofEpochMilli(interval.start).atZone(now.zone)
+                        val distracting = interval.pkg in current.settings.modes || current.settings.windows.any {
+                            it.enabled && interval.pkg in it.packages &&
+                                ScheduleSlotEvaluator.isSlotActiveAt(it,at.toLocalDate(),at.hour * 60 + at.minute)
+                        }
+                        result.usage(interval.pkg,interval.start,interval.end,now.zone,distracting)
+                    }
+                }
+                lastWrite = now.elapsed
+                pending.clear()
+            }
+            lastPkg = pkg
+            last = now
+            val delay = if (pkg == null || now.elapsed - switchedAt < 3000 || tracker.multiple) 250L else 750L
+            withTimeoutOrNull(delay) { signal.receive() }
         }
-    }
-
-    private fun evaluateLock(pkg: String): LockDecision {
-        val now = ZonedDateTime.now()
-        val slots = StudentPlannerStore.getScheduleSlots(this)
-        val slotResult = ScheduleSlotEvaluator.evaluatePackage(pkg, slots, now.toLocalDateTime(), now.zone, now.toInstant())
-        val baseDecision = LockPolicy.evaluate(
-            LockPolicyInput(
-                packageName = pkg,
-                now = now.toLocalDateTime(),
-                masterActive = FocusPrefs.isMasterActive(this),
-                protectionLocked = FocusPrefs.isProtectionLocked(this),
-                globalMode = FocusPrefs.getAppMode(this, pkg),
-                scheduleEnabled = FocusPrefs.isScheduleEnabled(this),
-                scheduledPackages = FocusPrefs.getScheduledPackages(this),
-                scheduleStartMinute = FocusPrefs.getScheduleStartMinutes(this),
-                scheduleEndMinute = FocusPrefs.getScheduleEndMinutes(this),
-                temporaryPassActive = FocusPrefs.hasActivePass(pkg),
-                timeZone = now.zone,
-                nowInstant = now.toInstant(),
-                builtInPackageExempt = BuiltInCompatibilityPackages.contains(pkg)
-            )
-        )
-        if (baseDecision.action == LockAction.BLOCK) return baseDecision
-        if (FocusPrefs.isMasterActive(this) && !BuiltInCompatibilityPackages.contains(pkg) && slotResult.active) {
-            return LockDecision(LockAction.BLOCK, LockReason.DAILY_AUTO_LOCK, slotResult.endsAt)
-        }
-        return baseDecision
-    }
-
-    private fun startForegroundNotif() {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Banking-Safe Hybrid Guard", NotificationManager.IMPORTANCE_LOW)
-        )
-        val pi = PendingIntent.getActivity(
-            this,
-            NOTIF_ID,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val body = if (FocusPrefs.isBankingPauseActive(this)) {
-            "Accessibility paused for banking/IRCTC — Hybrid app blocking active"
-        } else {
-            "Usage-Access app guard active"
-        }
-        val notif = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("FocusGuard Hybrid Shield")
-            .setContentText(body)
-            .setSmallIcon(R.drawable.ic_stat_focusguard)
-            .setContentIntent(pi)
-            .setOngoing(true)
-            .build()
-        startForeground(NOTIF_ID, notif)
     }
 
     override fun onDestroy() {
-        isRunning = false
-        handler.removeCallbacks(pollRunnable)
-        runCatching { unregisterReceiver(screenReceiver) }
-        overlayController.removeInterventionOverlay()
+        scope.cancel()
+        runCatching { unregisterReceiver(screen) }
+        if (GuardRuntime.hybrid === this) {
+            GuardRuntime.hybrid = null
+            GuardRuntime.guard.value = false
+            GuardRuntime.foreground = null
+            if (intervention.domain == null) intervention.remove()
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
-
-    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onBind(intent: Intent?) = null
 }

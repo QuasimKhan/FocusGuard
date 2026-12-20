@@ -7,6 +7,7 @@ import java.net.InetAddress
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [34])
 class DnsUpstreamPolicyTest {
     @Test
     fun resolverOrderFallsBackToSystemDnsAndDeduplicatesSecondary() {

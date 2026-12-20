@@ -1,390 +1,139 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.focusguard.app
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.CancellationException
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.*
+import kotlinx.coroutines.*
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
-private enum class AppFilterTab(val label: String) {
-    ALL("All"),
-    BLOCKED("Blocked"),
-    PAUSED("15s Pause"),
-    OPEN("Open")
+
+@Composable
+fun AppLabel(app: AppEntry) {
+    val context = LocalContext.current
+    var bitmap by remember(app) { mutableStateOf(AppIconBitmapCache.cached(app.packageName)) }
+    LaunchedEffect(app) {
+        bitmap = AppIconBitmapCache.load(context,app.packageName)
+    }
+    Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(36.dp),contentAlignment = Alignment.Center) {
+            bitmap?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize()) }
+        }
+        Text(app.label,style = type.titleMedium)
+    }
 }
 
 @Composable
-fun AppsAndShortsTab(
-    blockShorts: Boolean,
-    isLocked: Boolean,
-    appModesLocked: Boolean,
-    requestConfirmation: ConfirmationRequester,
-    onToggleShorts: (Boolean) -> Unit,
-    onShowHelp: (AssistantTopic) -> Unit
-) {
-    val context = LocalContext.current
-    var blockedSet by remember { mutableStateOf(FocusPrefs.getBlockedPackages(context)) }
-    var pausedSet by remember { mutableStateOf(FocusPrefs.getPausedPackages(context)) }
-    var searchQuery by remember { mutableStateOf("") }
-    var activeFilter by remember { mutableStateOf(AppFilterTab.ALL) }
-
-    var installedApps by remember { mutableStateOf(LaunchableAppInventory.cachedApps()) }
-    var inventoryFailed by remember { mutableStateOf(false) }
-    var inventoryRetry by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(inventoryRetry) {
-        if (installedApps == null) {
-            inventoryFailed = false
-            try {
-                installedApps = LaunchableAppInventory.load(context)
-            } catch (error: Exception) {
-                if (error is CancellationException) throw error
-                inventoryFailed = true
-            }
-        }
+fun AppsTab(state: FocusState, apps: List<AppEntry>, audit: PermissionAudit, route: Route) {
+    val repo = LocalContext.current.repo
+    val config = state.settings
+    var query by rememberSaveable { mutableStateOf("") }
+    var web by rememberSaveable(route) { mutableStateOf(route == Route.WEB) }
+    var filtered by rememberSaveable { mutableStateOf(false) }
+    val pinned = remember(config.modes,config.windows) {
+        config.modes.keys + config.windows.filter { it.enabled }.flatMap { it.packages }
     }
-
-    val filteredApps = remember(searchQuery, installedApps, blockedSet, pausedSet, activeFilter) {
-        val available = installedApps.orEmpty()
-        val matching = available.filter { app ->
-            val matchesQuery = searchQuery.isBlank() ||
-                app.label.contains(searchQuery, ignoreCase = true) ||
-                app.packageName.contains(searchQuery, ignoreCase = true)
-            if (!matchesQuery) return@filter false
-            when (activeFilter) {
-                AppFilterTab.ALL -> true
-                AppFilterTab.BLOCKED -> app.packageName in blockedSet
-                AppFilterTab.PAUSED -> app.packageName in pausedSet
-                AppFilterTab.OPEN -> app.packageName !in blockedSet && app.packageName !in pausedSet
-            }
-        }
-        matching.sortedWith(
-            compareBy<AppEntry> { app ->
-                when {
-                    blockedSet.contains(app.packageName) -> 0
-                    pausedSet.contains(app.packageName) -> 1
-                    else -> 2
-                }
-            }.thenBy { it.label.lowercase() }
-        )
+    val list = remember(apps,query,pinned,filtered) {
+        apps.filter { (!filtered || it.packageName in pinned) &&
+            (it.label.contains(query.trim(),true) || it.packageName.contains(query.trim(),true)) }
+            .sortedByDescending { it.packageName in pinned }
     }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val stackModeChips = maxWidth < 375.dp || LocalDensity.current.fontScale > 1.25f
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            SectionPanel {
+    val scroll = rememberLazyListState()
+    LaunchedEffect(web,query,filtered) {
+        if (web) scroll.scrollToItem(0)
+        else if (query.isNotEmpty() || filtered) scroll.scrollToItem(3)
+    }
+    LazyColumn(Modifier.fillMaxSize(),state = scroll,contentPadding = pageMargins,verticalArrangement = stack) {
+        item("title") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                        Text(
-                            text = "Block Short Videos & Reels",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 15.sp,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = "Closes YouTube Shorts, Instagram & Facebook Reels while keeping normal videos and chats open",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextMuted
-                        )
-                    }
-                    AssistantTipButton(
-                        contentDesc = "Help with app rules and Shorts filter",
-                        onClick = { onShowHelp(AssistantTopic.APPS_AND_SHORTS) }
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Switch(
-                        checked = blockShorts,
-                        enabled = !isLocked || !blockShorts,
-                        onCheckedChange = onToggleShorts
-                    )
+                    Text("Block",Modifier.weight(1f),style = type.headlineLarge)
+                    Info("App rules","Open allows normal use. Pause asks you to breathe for 15 seconds before a five-minute pass. Block and study hours override passes. Essentials and known payment apps are excluded.")
                 }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                label = {
-                    Text("Search apps (${blockedSet.size} blocked, ${pausedSet.size} paused)")
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AppFilterTab.entries.forEach { tab ->
-                    val countLabel = when (tab) {
-                        AppFilterTab.ALL -> tab.label
-                        AppFilterTab.BLOCKED -> "${tab.label} (${blockedSet.size})"
-                        AppFilterTab.PAUSED -> "${tab.label} (${pausedSet.size})"
-                        AppFilterTab.OPEN -> tab.label
-                    }
-                    FilterChip(
-                        selected = activeFilter == tab,
-                        onClick = { activeFilter = tab },
-                        label = { Text(countLabel, fontSize = 12.sp, maxLines = 1) }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (installedApps == null && inventoryFailed) {
-                    item(key = "apps-load-error") {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("Could not load installed apps.", color = TextMuted)
-                            TextButton(onClick = { inventoryRetry++ }) { Text("Try again") }
-                        }
-                    }
-                } else if (installedApps == null) {
-                    item(key = "apps-loading") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(24.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("Loading your apps…", color = TextMuted)
-                        }
-                    }
-                } else if (filteredApps.isEmpty()) {
-                    item(key = "empty-app-results") { EmptyAppResults(searchQuery) }
-                } else {
-                    items(filteredApps, key = { it.packageName }) { app ->
-                        val isExemptBanking = BuiltInCompatibilityPackages.contains(app.packageName)
-                        val currentMode = when {
-                            isExemptBanking -> FocusPrefs.APP_MODE_OPEN
-                            blockedSet.contains(app.packageName) -> FocusPrefs.APP_MODE_BLOCKED
-                            pausedSet.contains(app.packageName) -> FocusPrefs.APP_MODE_PAUSE
-                            else -> FocusPrefs.APP_MODE_OPEN
-                        }
-
-                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                AppIconBadge(packageName = app.packageName, appLabel = app.label)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                                    Text(
-                                        text = app.label,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = TextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val modeDescription = when {
-                                        isExemptBanking -> "Protected banking / railway app (always open)"
-                                        currentMode == FocusPrefs.APP_MODE_BLOCKED -> "Blocked"
-                                        currentMode == FocusPrefs.APP_MODE_PAUSE -> "15s Pause before opening"
-                                        else -> "Open anytime"
-                                    }
-                                    val modeDescriptionColor = when {
-                                        isExemptBanking -> AccentEmerald
-                                        currentMode == FocusPrefs.APP_MODE_BLOCKED -> MaterialTheme.colorScheme.error
-                                        currentMode == FocusPrefs.APP_MODE_PAUSE -> MaterialTheme.colorScheme.tertiary
-                                        else -> TextMuted
-                                    }
-                                    Text(
-                                        text = modeDescription,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = modeDescriptionColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (!stackModeChips && !isExemptBanking) {
-                                    ModeChipsRow(
-                                        app = app,
-                                        currentMode = currentMode,
-                                        appModesLocked = appModesLocked,
-                                        fillWidth = false,
-                                        requestConfirmation = requestConfirmation,
-                                        onModeSaved = {
-                                            blockedSet = FocusPrefs.getBlockedPackages(context)
-                                            pausedSet = FocusPrefs.getPausedPackages(context)
-                                        }
-                                    )
-                                } else if (isExemptBanking) {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = MaterialTheme.colorScheme.secondaryContainer
-                                    ) {
-                                        Text(
-                                            text = "Safe",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            if (stackModeChips && !isExemptBanking) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                ModeChipsRow(
-                                    app = app,
-                                    currentMode = currentMode,
-                                    appModesLocked = appModesLocked,
-                                    fillWidth = true,
-                                    requestConfirmation = requestConfirmation,
-                                    onModeSaved = {
-                                        blockedSet = FocusPrefs.getBlockedPackages(context)
-                                        pausedSet = FocusPrefs.getPausedPackages(context)
-                                    }
-                                )
-                            }
-                        }
-                        HorizontalDivider(thickness = 0.5.dp, color = HairlineBorder)
-                    }
-                }
+                Segments(listOf("Apps","Web"),if (web) 1 else 0) { web = it == 1 }
             }
         }
-    }
-}
-
-@Composable
-private fun ModeChipsRow(
-    app: AppEntry,
-    currentMode: Int,
-    appModesLocked: Boolean,
-    fillWidth: Boolean,
-    requestConfirmation: ConfirmationRequester,
-    onModeSaved: () -> Unit
-) {
-    val context = LocalContext.current
-    Row(
-        modifier = if (fillWidth) Modifier.fillMaxWidth() else Modifier,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        val modes = listOf(
-            FocusPrefs.APP_MODE_OPEN to "Open",
-            FocusPrefs.APP_MODE_PAUSE to "15s",
-            FocusPrefs.APP_MODE_BLOCKED to "Block"
-        )
-        modes.forEach { (mode, label) ->
-            val selected = currentMode == mode
-            val canSelect = !appModesLocked || mode >= currentMode
-            val chipBg = when {
-                selected && mode == FocusPrefs.APP_MODE_BLOCKED ->
-                    MaterialTheme.colorScheme.errorContainer
-                selected && mode == FocusPrefs.APP_MODE_PAUSE ->
-                    MaterialTheme.colorScheme.tertiaryContainer
-                selected -> MaterialTheme.colorScheme.primaryContainer
-                else -> Color.Transparent
-            }
-            val chipText = when {
-                selected && mode == FocusPrefs.APP_MODE_BLOCKED ->
-                    MaterialTheme.colorScheme.onErrorContainer
-                selected && mode == FocusPrefs.APP_MODE_PAUSE ->
-                    MaterialTheme.colorScheme.onTertiaryContainer
-                selected -> MaterialTheme.colorScheme.onPrimaryContainer
-                canSelect -> TextMuted
-                else -> TextMuted.copy(alpha = 0.45f)
-            }
-            val baseModifier = if (fillWidth) {
-                Modifier.weight(1f).defaultMinSize(minHeight = 44.dp)
-            } else {
-                Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 44.dp)
-            }
-            Box(
-                modifier = baseModifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(chipBg)
-                    .border(
-                        1.dp,
-                        if (selected) chipText.copy(alpha = 0.5f) else HairlineBorder,
-                        RoundedCornerShape(8.dp)
-                    )
-                    .clickable(enabled = canSelect) {
-                        val applyMode = {
-                            FocusPrefs.setAppMode(context, app.packageName, mode)
-                            onModeSaved()
-                        }
-                        if (mode > currentMode) {
-                            val effect = if (mode == FocusPrefs.APP_MODE_BLOCKED) {
-                                "${app.label} will stay blocked whenever protection is on."
-                            } else {
-                                "Opening ${app.label} will ask you to wait 15 seconds first."
+        if (web) item("web") { WebTab(state,audit) }
+        else {
+            item("summary") {
+                val running = config.master && audit.rulesReady
+                Surface(Modifier.fillMaxWidth(),shape = Space.shape,
+                    color = if (running) colors.primaryContainer else colors.secondaryContainer) {
+                    Column(Modifier.padding(Space.gap),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (running) "App protection on" else "App protection off",style = type.titleLarge)
+                        if (!running) Text("Review access in Settings",style = type.bodyMedium)
+                        HorizontalDivider(color = LocalContentColor.current.copy(alpha = .16f))
+                        val blocked = config.modes.values.count { it == LockAction.BLOCK }
+                        val paused = config.modes.values.count { it == LockAction.PAUSE }
+                        val scheduled = config.windows.filter { it.enabled }.flatMap { it.packages }.distinct().size
+                        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
+                            listOf("Blocked" to blocked,"Pause" to paused,"Scheduled" to scheduled).forEach { (name,count) ->
+                                Column(Modifier.padding(top = 4.dp,end = 8.dp).semantics(mergeDescendants = true) {}) {
+                                    Text(count.toString(),style = type.titleLarge)
+                                    Text(name,style = type.labelLarge)
+                                }
                             }
-                            requestConfirmation(
-                                "${if (mode == FocusPrefs.APP_MODE_BLOCKED) "Block" else "Pause"} ${app.label}?",
-                                effect,
-                                "Save rule",
-                                applyMode
-                            )
-                        } else {
-                            applyMode()
                         }
                     }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = chipText,
-                    maxLines = 1
-                )
+                }
+            }
+            item("feeds") {
+                Panel("Short videos","Uses optional Accessibility to leave recognized YouTube Shorts and Instagram and Facebook Reels. Layout changes and hidden controls may affect detection.") {
+                    Toggle("Exit Shorts & Reels",config.feeds,!state.locked(repo.now()) || !config.feeds) { value ->
+                        repo.settings { it.copy(feeds = value) }
+                    }
+                    if (config.feeds && !audit.connected) StatusLabel("Connect Accessibility in Settings",false)
+                }
+            }
+            item("search") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("App rules",style = type.titleLarge)
+                    Field("Find an app",query,80) { query = it }
+                    Choices {
+                        Option("All apps",!filtered) { filtered = false }
+                        Option("With rules",filtered) { filtered = true }
+                        if (query.isNotEmpty()) TextButton({ query = "" }) { Text("Clear") }
+                    }
+                    if (state.fixed) Note("You can tighten rules until the lock ends.")
+                }
+            }
+            if (list.isEmpty()) item("empty") { Note(if (filtered && query.isEmpty()) "No app rules yet" else "No matching apps") }
+            items(list,key = { "app/${it.packageName}" }) { app ->
+                val pkg = app.packageName
+                val mode = config.modes[pkg] ?: LockAction.ALLOW
+                Panel {
+                    AppLabel(app)
+                    val hours = config.windows.filter { it.enabled && pkg in it.packages }
+                    if (hours.isNotEmpty()) StatusLabel(hours.joinToString { it.label },true)
+                    Segments(listOf("Open","Pause","Block"),mode.ordinal,{ !state.fixed || it >= mode.ordinal }) { index ->
+                        val action = LockAction.entries[index]
+                        repo.settings { it.copy(modes = if (action == LockAction.ALLOW) it.modes - pkg else it.modes + (pkg to action)) }
+                    }
+                }
             }
         }
     }

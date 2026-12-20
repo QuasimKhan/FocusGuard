@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FocusGuard</string>
-    <string name="accessibility_desc">Protects your focus by pausing blocked apps, closing Shorts &amp; Reels, and preventing impulsive uninstalls or force-stops while locked.</string>
+    <string name="accessibility_desc">Checks selected video feeds and browser addresses, verifies active windows and shows focus reminders. App rules use Usage Access.</string>
+    <string name="admin_description">Adds a deactivation step before uninstalling FocusGuard. You can always deactivate it in Android Settings.</string>
 </resources>

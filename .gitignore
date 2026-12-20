@@ -13,3 +13,6 @@ app/build/
 
 # Built APKs (distribute via GitHub Releases, not Git commits)
 *.apk
+
+# Kotlin compiler working files
+.kotlin/

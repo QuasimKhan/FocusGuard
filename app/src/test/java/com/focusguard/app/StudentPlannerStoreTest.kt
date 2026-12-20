@@ -1,70 +1,21 @@
 package com.focusguard.app
 
-import android.content.Context
-import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Assert.*
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
+import java.time.*
 
-@RunWith(RobolectricTestRunner::class)
 class StudentPlannerStoreTest {
-    private lateinit var context: Context
-
-    @Before
-    fun setUp() {
-        context = RuntimeEnvironment.getApplication()
-        listOf("focus_guard_prefs", "focus_guard_student_planner").forEach { name ->
-            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
-        }
-    }
-
-    @After
-    fun tearDown() {
-        listOf("focus_guard_prefs", "focus_guard_student_planner").forEach { name ->
-            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
-        }
-    }
-
-    @Test
-    fun legacyScheduleMigratesOnceWithoutDroppingExistingPackagesOrTimes() {
-        context.getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE).edit()
-            .putBoolean("schedule_enabled", true)
-            .putInt("schedule_start_min", 390)
-            .putInt("schedule_end_min", 510)
-            .putStringSet("scheduled_packages", setOf("com.example.study"))
-            .commit()
-
-        val migrated = StudentPlannerStore.getScheduleSlots(context)
-        val reread = StudentPlannerStore.getScheduleSlots(context)
-
-        assertEquals(1, migrated.size)
-        assertEquals(migrated, reread)
-        assertTrue(migrated.single().enabled)
-        assertEquals(390, migrated.single().startMinute)
-        assertEquals(510, migrated.single().endMinute)
-        assertEquals(setOf("com.example.study"), migrated.single().packages)
-        assertEquals(StudyScheduleSlot.ALL_DAYS_MASK, migrated.single().daysOfWeekMask)
-    }
-
-    @Test
-    fun subjectsPomodoroCycleAndExamCountdownPersist() {
-        StudentPlannerStore.addSubject(context, "Biology")
-        StudentPlannerStore.setSelectedSubject(context, "Biology")
-        StudentPlannerStore.savePomodoroCycle(context, PomodoroCycleConfig(45, 10, true))
-        val exam = StudentPlannerStore.addExam(
-            context,
-            "Finals",
-            java.time.LocalDate.of(2026, 12, 20)
-        ).single()
-
-        assertTrue("Biology" in StudentPlannerStore.getSubjects(context))
-        assertEquals("Biology", StudentPlannerStore.getSelectedSubject(context))
-        assertEquals(PomodoroCycleConfig(45, 10, true), StudentPlannerStore.getPomodoroCycle(context))
-        assertEquals(exam, StudentPlannerStore.nearestUpcomingExam(context, java.time.LocalDate.of(2026, 12, 14)))
-        assertEquals(6L, exam.daysRemaining(java.time.LocalDate.of(2026, 12, 14)))
+    @Test fun dateCountdown() = assertEquals(2L,ExamCountdown("id","Mock",noon.local.toLocalDate().toEpochDay()+2).daysRemaining(noon.local.toLocalDate()))
+    @Test fun clockMinutes() = assertEquals(1439,parseMinute("23:59"))
+    @Test fun invalidClock() = assertNull(parseMinute("24:00"))
+    @Test fun noDays() = assertFalse(ScheduleSlotEvaluator.continuous(listOf(allDay.copy(daysOfWeekMask=0))))
+    @Test fun noMembers() = assertFalse(ScheduleSlotEvaluator.continuous(listOf(allDay.copy(packages=emptySet()))))
+    @Test fun overlappingCoverage() = assertTrue(ScheduleSlotEvaluator.continuous(listOf(allDay.copy(endMinute=720),allDay.copy(id="b",startMinute=700))))
+    @Test fun weekdaysOnly() = assertFalse(ScheduleSlotEvaluator.continuous(listOf(allDay.copy(daysOfWeekMask=31))))
+    @Test fun overnightOverlap() {
+        val slots = listOf(allDay.copy(startMinute=1320,endMinute=360,daysOfWeekMask=16),
+            allDay.copy(id="b",startMinute=300,endMinute=420,daysOfWeekMask=32))
+        val result = ScheduleSlotEvaluator.evaluatePackage("example",slots,LocalDateTime.parse("2026-12-18T23:00"),noon.zone)
+        assertEquals(Instant.parse("2026-12-19T07:00:00Z"),result.endsAt)
     }
 }

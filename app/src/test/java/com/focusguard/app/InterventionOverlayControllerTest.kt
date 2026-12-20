@@ -1,78 +1,36 @@
 package com.focusguard.app
 
-import android.os.Handler
-import android.os.Looper
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotSame
-import org.junit.Assert.assertSame
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
+import java.time.*
+
+import android.content.Context
+import android.content.Intent
+import android.app.*
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
-import org.robolectric.RobolectricTestRunner
+import org.robolectric.*
+import org.robolectric.annotation.Config
+import kotlinx.coroutines.*
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34],application = FocusApplication::class)
+
 class InterventionOverlayControllerTest {
-    @Test
-    fun protectionNoticeUsesNonTechnicalLockAwareCopy() {
-        val (lockedTitle, lockedMsg) = InterventionOverlayController.protectionNoticeContent(
-            TamperProtectionType.APP_INFO_OR_FORCE_STOP,
-            isHardLocked = true
-        )
-        assertTrue(lockedTitle.contains("protected", ignoreCase = true))
-        assertTrue(lockedMsg.contains("active focus lock ends", ignoreCase = true))
-
-        val (shieldTitle, shieldMsg) = InterventionOverlayController.protectionNoticeContent(
-            TamperProtectionType.UNINSTALL_CONFIRMATION,
-            isHardLocked = false
-        )
-        assertTrue(shieldTitle.contains("Uninstall", ignoreCase = true))
-        assertTrue(shieldMsg.contains("pause your Main Shield first", ignoreCase = true))
+    private val overlay = InterventionOverlayController()
+    @org.junit.After fun stop() = RuntimeEnvironment.getApplication().finishServiceWork()
+    @Test fun protectedDoesNotCreateAWindow() {
+        overlay.show(RuntimeEnvironment.getApplication(),"com.android.settings",LockDecision(LockAction.BLOCK,LockReason.GLOBAL_BLOCK),null,null,1)
+        assertNull(overlay.target)
     }
-
-    @Test
-    fun robolectricOverlaySupportsBlockedWebsiteModeAndCleanup() {
-        val serviceController = Robolectric.buildService(FocusAccessibilityService::class.java).create()
-        val service = serviceController.get()
-        val controller = InterventionOverlayController(
-            service = service,
-            mainHandler = Handler(Looper.getMainLooper()),
-            lockDecisionProvider = { LockDecision(LockAction.BLOCK, LockReason.GLOBAL_BLOCK) },
-            onReevaluateForeground = {},
-            onExitToHome = {},
-            onTemporaryPassGranted = {},
-            onOpenFocusGuard = {}
-        )
-
-        controller.showBlockedWebsiteOverlay(
-            browserPackage = "com.android.chrome",
-            blockedDomain = "blocked.example",
-            onGoBack = {}
-        )
-        assertEquals("blocked.example", controller.overlayWebsiteDomain)
-        org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
-        val overlayViewField = controller.javaClass.getDeclaredField("overlayView").apply {
-            isAccessible = true
-        }
-        val firstView = overlayViewField.get(controller)
-
-        controller.showBlockedWebsiteOverlay(
-            browserPackage = "com.android.chrome",
-            blockedDomain = "blocked.example",
-            onGoBack = {}
-        )
-        assertSame(firstView, overlayViewField.get(controller))
-
-        controller.showBlockedWebsiteOverlay(
-            browserPackage = "com.android.chrome",
-            blockedDomain = "blocked.example",
-            onGoBack = {},
-            forceRebuild = true
-        )
-        assertNotSame(firstView, overlayViewField.get(controller))
-
-        controller.removeInterventionOverlay()
-        assertEquals(null, controller.overlayTarget)
-        serviceController.destroy()
+    @Test fun removalIsIdempotent() { repeat(3) { overlay.remove() }; assertNull(overlay.target) }
+    @Test fun pauseLength() = assertEquals(15000L,BREATH_MS)
+    @Test fun passLength() = assertEquals(300000L,PASS_MS)
+    @Test fun disconnectedServiceReleasesWebWindow() {
+        val service = Robolectric.buildService(FocusAccessibilityService::class.java).create().get()
+        overlay.show(service,"com.android.chrome",LockDecision(LockAction.BLOCK,LockReason.GLOBAL_BLOCK),null,"example.org",1)
+        assertEquals("example.org",overlay.domain)
+        overlay.removeFor(service)
+        assertNull(overlay.domain)
+        assertNull(overlay.target)
     }
 }

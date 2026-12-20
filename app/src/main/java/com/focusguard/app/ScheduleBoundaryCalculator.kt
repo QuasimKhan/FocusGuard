@@ -63,7 +63,7 @@ object ScheduleBoundaryCalculator {
             .minByOrNull { it.at }
     }
 
-    private fun resolveLocalBoundaryInstants(date: LocalDate, minute: Int, zone: ZoneId): List<Instant> {
+    internal fun resolveLocalBoundaryInstants(date: LocalDate, minute: Int, zone: ZoneId): List<Instant> {
         val localDateTime = date.atTime(LocalTime.of(minute / 60, minute % 60))
         val offsets = zone.rules.getValidOffsets(localDateTime)
         if (offsets.isNotEmpty()) return offsets.map(localDateTime::toInstant)

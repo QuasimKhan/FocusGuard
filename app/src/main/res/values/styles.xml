@@ -1,0 +1,13 @@
+<resources>
+    <color name="notification_accent">#006D60</color>
+    <color name="opening_surface">#F6F8F5</color>
+    <style name="Theme.FocusGuard" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/opening_surface</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="Theme.FocusGuard.Start" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/opening_surface</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.FocusGuard</item>
+    </style>
+</resources>

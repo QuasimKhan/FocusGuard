@@ -1,603 +1,253 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.focusguard.app
 
-import android.app.TimePickerDialog
-import android.text.format.DateFormat
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import androidx.compose.animation.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.delay
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.*
+import kotlinx.coroutines.*
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
-typealias ConfirmationRequester = (String, String, String, () -> Unit) -> Unit
 
-internal data class ConfirmationPrompt(
-    val title: String,
-    val message: String,
-    val confirmLabel: String,
-    val pendingAction: PendingUserAction
-)
+val colors @Composable get() = MaterialTheme.colorScheme
+val type @Composable get() = MaterialTheme.typography
+val pageMargins = PaddingValues(Space.gap, Space.edge)
+val stack = Arrangement.spacedBy(Space.gap)
 
 @Composable
-internal fun ConfirmationPromptDialog(
-    prompt: ConfirmationPrompt,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    ResponsivePromptDialog(
-        title = prompt.title,
-        message = prompt.message,
-        confirmLabel = prompt.confirmLabel,
-        onDismiss = onDismiss,
-        onConfirm = onConfirm
-    )
-}
-
-@Composable
-fun ResponsivePromptDialog(
-    title: String,
-    message: String,
-    confirmLabel: String,
-    dismissLabel: String = "Cancel",
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    val fontScale = LocalDensity.current.fontScale
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val stackActions = maxWidth < 360.dp || fontScale > 1.3f
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 480.dp)
-                    .heightIn(max = maxHeight),
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .padding(24.dp)
-                        .heightIn(max = (maxHeight - 48.dp).coerceAtLeast(120.dp))
-                        .verticalScroll(rememberScrollState())
-                ) {
-                    Text(title, style = MaterialTheme.typography.headlineSmall)
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(message, style = MaterialTheme.typography.bodyMedium, color = TextMuted)
-                    Spacer(modifier = Modifier.height(18.dp))
-                    if (stackActions) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Button(
-                                onClick = onConfirm,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) { Text(confirmLabel) }
-                            TextButton(
-                                onClick = onDismiss,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                            ) { Text(dismissLabel) }
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(
-                                onClick = onDismiss,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) { Text(dismissLabel) }
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Button(
-                                onClick = onConfirm,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) { Text(confirmLabel) }
-                        }
-                    }
-                }
-            }
+fun Panel(title: String = "", hint: String = "", content: @Composable ColumnScope.() -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = Space.shape, border = BorderStroke(1.dp,colors.outlineVariant)) {
+        Column(Modifier.padding(Space.gap), verticalArrangement = Arrangement.spacedBy(Space.small)) {
+            if (title.isNotEmpty()) Heading(title,hint)
+            content()
         }
     }
 }
 
 @Composable
-fun SegmentedNavBar(items: List<String>, selectedIndex: Int, onSelect: (Int) -> Unit) {
-    val fontScale = LocalDensity.current.fontScale
-    val density = LocalDensity.current
-    val scrollState = rememberScrollState()
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val compactNavigation = maxWidth < 340.dp || fontScale > 1.18f
-        LaunchedEffect(selectedIndex, compactNavigation) {
-            if (compactNavigation) {
-                with(density) {
-                    scrollState.animateScrollTo((selectedIndex * 76).dp.roundToPx())
-                }
-            }
+fun Heading(label: String, hint: String = "") {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label,Modifier.weight(1f),style = type.titleLarge)
+        if (hint.isNotBlank()) Info(label,hint)
+    }
+}
+
+@Composable
+fun Note(label: String) = Text(label,color = colors.onSurfaceVariant,style = type.bodyMedium)
+
+@Composable
+fun Info(label: String, hint: String) {
+    var opened by rememberSaveable { mutableStateOf(false) }
+    IconButton(onClick = { opened = true }, modifier = Modifier.size(48.dp).clearAndSetSemantics {
+        contentDescription = "About $label"
+        onClick { opened = true; true }
+    }) {
+        Box(Modifier.size(22.dp).border(1.dp,colors.primary,CircleShape),contentAlignment = Alignment.Center) {
+            Text("i",fontSize = with(LocalDensity.current) { 14.dp.toSp() }, lineHeight = with(LocalDensity.current) { 16.dp.toSp() },
+                color = colors.primary,fontWeight = FontWeight.Bold)
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(PanelBg)
-                .border(1.dp, HairlineBorder, RoundedCornerShape(14.dp))
-                .padding(4.dp)
-                .then(
-                    if (compactNavigation) Modifier.horizontalScroll(scrollState)
-                    else Modifier
-                ),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            items.forEachIndexed { index, title ->
-                val selected = index == selectedIndex
-                val sizingModifier = if (compactNavigation) {
-                    Modifier.defaultMinSize(minWidth = 68.dp, minHeight = 44.dp)
-                } else {
-                    Modifier.weight(1f).defaultMinSize(minHeight = 44.dp)
-                }
-                Box(
-                    modifier = sizingModifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else Color.Transparent
-                        )
-                        .border(
-                            width = if (selected) 0.75.dp else 0.dp,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                            } else {
-                                Color.Transparent
-                            },
-                            shape = RoundedCornerShape(10.dp)
-                        )
-                        .clickable { onSelect(index) }
-                        .padding(horizontal = if (compactNavigation) 10.dp else 4.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = title,
-                        fontSize = if (items.size >= 5) 12.sp else 13.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
+    }
+    if (opened) Sheet(label,{ opened = false }) {
+        Text(hint)
+        Button({ opened = false },Modifier.fillMaxWidth()) { Text("Got it") }
+    }
+}
+
+@Composable
+fun Sheet(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = colors.surface, contentWindowInsets = { WindowInsets.safeDrawing }) {
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
+            .padding(start = Space.edge,end = Space.edge,bottom = Space.edge), verticalArrangement = stack) {
+            Text(title,style = type.titleLarge)
+            content()
         }
     }
 }
 
 @Composable
-fun SectionPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = PanelBg,
-        border = BorderStroke(1.dp, HairlineBorder)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), content = content)
+fun Choices(content: @Composable FlowRowScope.() -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.small),
+        verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
+}
+
+@Composable
+fun Option(label: String, selected: Boolean, enabled: Boolean = true, select: () -> Unit) {
+    FilterChip(selected,select,label = { Text(label) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp),
+        shape = RoundedCornerShape(16.dp), border = if (selected) null else BorderStroke(1.dp,colors.outlineVariant))
+}
+
+@Composable
+fun Toggle(label: String, value: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),verticalAlignment = Alignment.CenterVertically) {
+        Text(label,Modifier.weight(1f).padding(end = Space.small))
+        Switch(value,change,enabled = enabled,modifier = Modifier.semantics { contentDescription = label })
     }
 }
 
 @Composable
-fun FocusGuardMark(size: Dp, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(12.dp)
-    Image(
-        painter = painterResource(R.drawable.ic_launcher_foreground),
-        contentDescription = null,
-        contentScale = ContentScale.Fit,
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.primaryContainer)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-            .padding(size * 0.1f)
-    )
+fun Field(label: String, value: String, limit: Int, number: Boolean = false, edit: (String) -> Unit) {
+    OutlinedTextField(value,{ if (it.length <= limit && (!number || it.all(Char::isDigit))) edit(it) },
+        Modifier.fillMaxWidth(),label = { Text(label) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text),
+        shape = RoundedCornerShape(14.dp))
 }
 
 @Composable
-fun EmptyAppResults(searchQuery: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 148.dp)
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        FocusGuardMark(size = 48.dp)
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = if (searchQuery.isBlank()) "No apps found on this phone" else "No apps match \"$searchQuery\"",
-            style = MaterialTheme.typography.titleMedium,
-            color = TextMuted
-        )
+fun Ring(value: Float, description: String, breathing: Boolean = false, animate: Boolean = true, content: @Composable () -> Unit) {
+    val target = value.coerceIn(0f,1f)
+    val progress = remember { Animatable(target) }
+    if (animate) LaunchedEffect(target) {
+        if (kotlin.math.abs(target-progress.value) < .02f) progress.snapTo(target)
+        else progress.animateTo(target,tween(320))
+    }
+    val accent = colors.primary
+    val base = colors.surfaceVariant
+    val breath = if (breathing) rememberInfiniteTransition(label = "Breathing").animateFloat(
+        0.84f,1f,infiniteRepeatable(tween(3500,easing = FastOutSlowInEasing), RepeatMode.Reverse),label = "Breath") else null
+    Box(Modifier.fillMaxWidth().padding(vertical = Space.small).semantics { contentDescription = description },
+        contentAlignment = Alignment.Center) {
+        Canvas(Modifier.widthIn(max = 196.dp).fillMaxWidth().aspectRatio(1f).graphicsLayer {
+            scaleX = breath?.value ?: 1f
+            scaleY = scaleX
+        }) {
+            val stroke = Stroke(9.dp.toPx(),cap = StrokeCap.Round)
+            val inset = stroke.width / 2
+            drawCircle(base,radius = size.minDimension / 2 - inset,style = stroke)
+            drawArc(accent,-90f,(if (animate) progress.value else target) * 360f,false,Offset(inset,inset), Size(size.width-stroke.width,size.height-stroke.width),style = stroke)
+        }
+        content()
     }
 }
 
+fun duration(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0) / 1000
+    return when {
+        seconds < 60 -> "${seconds}s"
+        seconds < 3600 -> "${seconds/60}m ${seconds%60}s"
+        else -> "${seconds/3600}h ${(seconds/60)%60}m"
+    }
+}
+fun timerText(ms: Long): String {
+    val seconds = (ms.coerceAtLeast(0)+999)/1000
+    return "%02d:%02d".format(seconds/60,seconds%60)
+}
+
 @Composable
-fun AppIconBadge(packageName: String, appLabel: String, size: Dp = 40.dp) {
+fun MinutePresets(minutes: Int, set: (Int) -> Unit) {
+    Choices { listOf(25,50,90).forEach { Option("$it min",it == minutes) { set(it) } } }
+}
+
+@Composable
+fun rememberAdminRequest(): () -> Unit {
     val context = LocalContext.current
-    var icon by remember(packageName) {
-        mutableStateOf(AppIconBitmapCache.cached(packageName)?.asImageBitmap())
+    // Android refuses ADD_DEVICE_ADMIN launched in a new task, including from a wrapped sheet context.
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (!UninstallProtection.active(context)) context.repo.error.value = "Uninstall protection is off."
     }
-    LaunchedEffect(packageName) {
-        if (icon == null) {
-            icon = AppIconBitmapCache.load(context, packageName)?.asImageBitmap()
-        }
-    }
-    val shape = RoundedCornerShape(12.dp)
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
-        contentAlignment = Alignment.Center
-    ) {
-        icon?.let { loadedIcon ->
-            Image(
-                bitmap = loadedIcon,
-                contentDescription = "$appLabel icon",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().padding(4.dp)
-            )
-        } ?: run { FocusGuardMark(size = size * 0.62f) }
+    return {
+        runCatching { launcher.launch(SystemGuardIntents.deviceAdminIntent(context)) }
+            .onFailure { context.repo.error.value = "Device admin is unavailable on this device." }
     }
 }
 
 @Composable
-fun MindfulPauseCard(targetPackage: String, onCancel: () -> Unit, onProceed: () -> Unit) {
+fun ProtectionOffer(active: Boolean) {
+    val requestAdmin = rememberAdminRequest()
+    if (active) StatusLabel("Uninstall protection on",true)
+    else {
+        Note(UninstallProtection.explanation)
+        Button(requestAdmin,Modifier.fillMaxWidth()) { Text("Enable uninstall protection") }
+    }
+}
+
+@Composable
+fun StartWork(label: String, locked: Boolean, admin: Boolean, enabled: Boolean = true, start: () -> Unit) {
     val context = LocalContext.current
-    val appLabel = remember(targetPackage) {
-        runCatching {
-            context.packageManager
-                .getApplicationLabel(context.packageManager.getApplicationInfo(targetPackage, 0))
-                .toString()
-        }.getOrDefault(targetPackage)
-    }
-    var secondsLeft by remember(targetPackage) { mutableIntStateOf(15) }
-
-    LaunchedEffect(targetPackage) {
-        secondsLeft = 15
-        while (secondsLeft > 0) {
-            delay(1000L)
-            secondsLeft--
+    var review by rememberSaveable { mutableStateOf(false) }
+    Button({
+        if (locked && !UninstallProtection.active(context)) review = true else start()
+    },Modifier.fillMaxWidth(),enabled = enabled) { Text(label) }
+    if (review) Sheet("Locked focus",{ review = false }) {
+        Text("Your timer and app rules will stay locked until the session ends.")
+        ProtectionOffer(admin)
+        OutlinedButton({
+            review = false
+            start()
+        },Modifier.fillMaxWidth(),enabled = enabled) {
+            Text(if (admin) label else "Start without uninstall protection",textAlign = TextAlign.Center)
         }
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(
-                text = "Take a quick breath",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Do you really want to open $appLabel right now?",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = onCancel,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) {
-                    Text("Stay Focused")
-                }
-                OutlinedButton(
-                    onClick = onProceed,
-                    enabled = secondsLeft == 0,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                ) {
-                    Text(
-                        text = if (secondsLeft > 0) "Wait ${secondsLeft}s" else "Open (5m Pass)",
-                        style = TextStyle(fontFeatureSettings = "tnum")
-                    )
-                }
-            }
-        }
+        TextButton({ review = false }) { Text("Cancel") }
     }
 }
 
 @Composable
-fun TimeAdjustRow(
-    label: String,
-    minutesFromMidnight: Int,
-    enabled: Boolean,
-    onAdjust: (Int) -> Unit,
-    onTimeSelected: (Int) -> Unit
-) {
-    val context = LocalContext.current
-    val fontScale = LocalDensity.current.fontScale
-    val hours = minutesFromMidnight / 60
-    val mins = minutesFromMidnight % 60
-    val use24h = DateFormat.is24HourFormat(context)
-    val formatted = formatMinuteOfDay(minutesFromMidnight, use24h)
-    val openPicker = {
-        TimePickerDialog(
-            context,
-            { _, hour, minute -> onTimeSelected(hour * 60 + minute) },
-            hours,
-            mins,
-            use24h
-        ).show()
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val stackAdjusters = maxWidth < 340.dp || fontScale > 1.25f
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(label, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = TextPrimary)
-            Spacer(modifier = Modifier.height(4.dp))
-            if (stackAdjusters) {
-                Button(
-                    onClick = openPicker,
-                    enabled = enabled,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(formatted, style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1)
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { onAdjust(-30) },
-                        enabled = enabled,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
-                    ) { Text("-30m", fontSize = 12.sp) }
-                    OutlinedButton(
-                        onClick = { onAdjust(30) },
-                        enabled = enabled,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
-                    ) { Text("+30m", fontSize = 12.sp) }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { onAdjust(-30) },
-                        enabled = enabled,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) { Text("-30m", fontSize = 12.sp) }
-                    Button(
-                        onClick = openPicker,
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text(formatted, style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = { onAdjust(30) },
-                        enabled = enabled,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp),
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) { Text("+30m", fontSize = 12.sp) }
-                }
-            }
-        }
+fun StatusLabel(label: String, positive: Boolean) {
+    val tone = if (positive) colors.primary else colors.tertiary
+    Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.size(8.dp).background(tone,CircleShape))
+        Text(label,style = type.labelLarge,color = tone)
     }
 }
 
 @Composable
-fun RecentInterventionCard(
-    target: String,
-    onViewInsights: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val isApp = remember(target) {
-        runCatching { context.packageManager.getApplicationInfo(target, 0) }.isSuccess
-    }
-    val displayTitle = remember(target, isApp) {
-        if (isApp) {
-            runCatching {
-                context.packageManager.getApplicationLabel(
-                    context.packageManager.getApplicationInfo(target, 0)
-                ).toString()
-            }.getOrDefault(target)
-        } else {
-            target
-        }
-    }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (isApp) {
-                AppIconBadge(target, displayTitle, size = 36.dp)
-            } else {
-                FocusGuardMark(size = 36.dp)
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isApp) "$displayTitle was paused" else "Blocked site: $displayTitle",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "FocusGuard kept you on track.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                )
-            }
-            TextButton(onClick = onViewInsights) { Text("Stats") }
-            TextButton(onClick = onDismiss) { Text("OK") }
-        }
+fun BrandMark(size: Dp, modifier: Modifier = Modifier) {
+    Box(modifier.size(size).clip(RoundedCornerShape(29)),contentAlignment = Alignment.Center) {
+        Image(painterResource(R.drawable.ic_launcher_background),null,Modifier.fillMaxSize())
+        Image(painterResource(R.drawable.ic_launcher_foreground),null,Modifier.fillMaxSize().scale(1.18f))
     }
 }
 
 @Composable
-fun ContactChip(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier = modifier
-            .defaultMinSize(minHeight = 44.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(ElevatedBg)
-            .border(0.75.dp, HairlineBorder, RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp, horizontal = 8.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-fun StatusLine(
-    label: String,
-    active: Boolean,
-    activeLabel: String = "ON",
-    inactiveLabel: String = "OFF"
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            label,
-            modifier = Modifier.weight(1f).padding(end = 8.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextPrimary
-        )
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.errorContainer
-        ) {
-            Text(
-                text = if (active) activeLabel else inactiveLabel,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (active) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onErrorContainer
-                },
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
+fun Segments(labels: List<String>, selected: Int, enabled: (Int) -> Boolean = { true }, pick: (Int) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val shape = RoundedCornerShape(13.dp)
+        val stackLabels = maxWidth.value / LocalDensity.current.fontScale < labels.size * 80f
+        val button: @Composable (Modifier,Int,String) -> Unit = { modifier,index,label ->
+            val active = selected == index
+            val tint by animateColorAsState(if (active) colors.primary else Color.Transparent,tween(160),label = "Selection")
+            Box(modifier.clip(shape).background(tint)
+                .selectable(active,enabled(index),Role.RadioButton) { if (!active) pick(index) }
+                .heightIn(min = 48.dp).padding(horizontal = 6.dp,vertical = 8.dp),contentAlignment = Alignment.Center) {
+                Text(label,style = type.labelLarge,textAlign = TextAlign.Center,color = when {
+                    active -> colors.onPrimary
+                    enabled(index) -> colors.onSurface
+                    else -> colors.outline
+                })
+            }
         }
+        val group = Modifier.fillMaxWidth().selectableGroup()
+            .background(colors.surfaceVariant,RoundedCornerShape(16.dp)).padding(4.dp)
+        if (stackLabels) Column(group) {
+            labels.forEachIndexed { index,label -> button(Modifier.fillMaxWidth(),index,label) }
+        } else Row(group) { labels.forEachIndexed { index,label -> button(Modifier.weight(1f),index,label) } }
     }
-}
-
-fun formatMinuteOfDay(minutes: Int, use24Hour: Boolean = false): String {
-    val h = (minutes / 60).coerceIn(0, 23)
-    val m = (minutes % 60).coerceIn(0, 59)
-    if (use24Hour) {
-        return String.format("%02d:%02d", h, m)
-    }
-    val period = if (h < 12) "AM" else "PM"
-    val hour12 = when {
-        h == 0 -> 12
-        h > 12 -> h - 12
-        else -> h
-    }
-    return String.format("%d:%02d %s", hour12, m, period)
-}
-
-fun formatDuration(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val hours = totalSec / 3600L
-    val mins = (totalSec % 3600L) / 60L
-    val secs = totalSec % 60L
-    return String.format("%02d:%02d:%02d", hours, mins, secs)
 }

@@ -1,8 +1,6 @@
 package com.focusguard.app
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
+import kotlinx.coroutines.*
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -31,7 +29,8 @@ class DnsVpnService : VpnService() {
     companion object {
         const val ACTION_STOP = "com.focusguard.app.STOP_VPN"
         const val ACTION_MASTER_PAUSE = "com.focusguard.app.MASTER_PAUSE_VPN"
-        private const val CHANNEL_ID = "focusguard_vpn_channel"
+        @Volatile var starting = false
+            private set
         private const val NOTIF_ID = 101
         private const val UPSTREAM_DNS_PRIMARY = "1.1.1.1"
         private const val UPSTREAM_DNS_SECONDARY = "9.9.9.9"
@@ -115,36 +114,46 @@ class DnsVpnService : VpnService() {
     @Volatile
     private var running = false
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var startup: Job? = null
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                stopVpn(userRequested = true)
-                return START_NOT_STICKY
-            }
-            ACTION_MASTER_PAUSE -> {
-                stopVpn(userRequested = false)
-                return START_NOT_STICKY
-            }
-        }
-        val authorizationGranted = runCatching { VpnService.prepare(this) == null }.getOrDefault(false)
-        if (!VpnStartupPolicy.shouldStart(
-                masterActive = FocusPrefs.isMasterActive(this),
-                vpnConfigured = FocusPrefs.isVpnEnabled(this),
-                authorizationGranted = authorizationGranted
-            )
-        ) {
-            stopVpn(userRequested = false)
+        if (intent?.action == ACTION_STOP || intent?.action == ACTION_MASTER_PAUSE) {
+            stopVpn()
             return START_NOT_STICKY
         }
-        startVpn()
+        if (running || startup?.isActive == true) return START_STICKY
+        if (repo.state.value?.settings?.master == false) {
+            stopVpn()
+            return START_NOT_STICKY
+        }
+        starting = true
+        try {
+            startForeground(NOTIF_ID, FocusNotifier.service(this,true,false))
+        } catch (_: RuntimeException) {
+            stopVpn()
+            return START_NOT_STICKY
+        }
+        startup = scope.launch {
+            try {
+                repo.initialize().join()
+                val state = requireNotNull(repo.state.value)
+                check(state.runtime.ready && VpnStartupPolicy.shouldStart(
+                    state.settings.master, state.settings.web, prepare(this@DnsVpnService) == null))
+                check(DomainBlocklist.ensureLoaded(this@DnsVpnService) > 0)
+                ensureActive()
+                startVpn()
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                stopVpn()
+            }
+        }
         return START_STICKY
     }
 
     private fun startVpn() {
         synchronized(lifecycleLock) {
-            if (running) return
-            startForegroundNotification()
-            DomainBlocklist.ensureLoaded(this)
+            if (running || !starting) return
             registerUnderlyingNetworkCallback()
 
             val builder = Builder()
@@ -176,6 +185,9 @@ class DnsVpnService : VpnService() {
 
             runCatching { builder.addDisallowedApplication(packageName) }
 
+            BuiltInCompatibilityPackages.packages.forEach { pkg ->
+                runCatching { builder.addDisallowedApplication(pkg) }
+            }
             val established = runCatching { builder.establish() }.getOrNull()
             finishStartWithInterface(established)
         }
@@ -183,6 +195,7 @@ class DnsVpnService : VpnService() {
 
     internal fun finishStartWithInterface(established: ParcelFileDescriptor?) {
         synchronized(lifecycleLock) {
+            starting = false
             if (established == null) {
                 isTunnelActive = false
                 running = false
@@ -192,7 +205,7 @@ class DnsVpnService : VpnService() {
                 return
             }
             vpnInterface = established
-            FocusPrefs.setVpnEnabled(this, true)
+            startForeground(NOTIF_ID, FocusNotifier.service(this,true))
             running = true
             isTunnelActive = true
             pool = ThreadPoolExecutor(
@@ -205,7 +218,9 @@ class DnsVpnService : VpnService() {
             )
 
             workerThread = Thread {
-                runPacketLoop()
+                try { runPacketLoop() } finally {
+                    if (running && workerThread === Thread.currentThread()) stopVpn()
+                }
             }.apply {
                 name = "FocusGuardDnsLoop"
                 start()
@@ -282,6 +297,7 @@ class DnsVpnService : VpnService() {
             } catch (_: Exception) {
                 break
             }
+            if (length < 0) break
             if (length <= 28) continue
 
             val version = (buffer[0].toInt() ushr 4) and 0x0F
@@ -313,7 +329,7 @@ class DnsVpnService : VpnService() {
 
         if (domain != null && DomainBlocklist.isBlocked(this, domain)) {
             sessionBlockedDnsCount.incrementAndGet()
-            FocusStatsStore.recordDnsBlocked(this)
+            repo.update { state, now -> state.record(now.local.toLocalDate()) { it.copy(dns = it.dns + 1) } }
             val nxDomainDns = buildNxDomainPayload(packetCopy, dnsOffset, length)
             val responsePacket = buildIpv4UdpResponse(packetCopy, srcPort, dstPort, nxDomainDns)
             writePacket(output, responsePacket)
@@ -350,7 +366,7 @@ class DnsVpnService : VpnService() {
 
         if (domain != null && DomainBlocklist.isBlocked(this, domain)) {
             sessionBlockedDnsCount.incrementAndGet()
-            FocusStatsStore.recordDnsBlocked(this)
+            repo.update { state, now -> state.record(now.local.toLocalDate()) { it.copy(dns = it.dns + 1) } }
             val nxDomainDns = buildNxDomainPayload(packetCopy, dnsOffset, length)
             val responsePacket = buildIpv6UdpResponse(packetCopy, srcPort, dstPort, nxDomainDns)
             writePacket(output, responsePacket)
@@ -598,32 +614,12 @@ class DnsVpnService : VpnService() {
         return out
     }
 
-    private fun startForegroundNotification() {
-        val manager = getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Website Blocker",
-            NotificationManager.IMPORTANCE_LOW
-        )
-        manager.createNotificationChannel(channel)
-
-        val notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("FocusGuard Website Blocker Active")
-            .setContentText("Filtering distracting and adult websites on this device")
-            .setSmallIcon(R.drawable.ic_stat_focusguard)
-            .setOngoing(true)
-            .build()
-
-        startForeground(NOTIF_ID, notification)
-    }
-
-    private fun stopVpn(userRequested: Boolean = false) {
+    private fun stopVpn() {
         synchronized(lifecycleLock) {
+            starting = false
+            startup?.cancel()
             running = false
             isTunnelActive = false
-            if (userRequested) {
-                FocusPrefs.setVpnEnabled(this, false)
-            }
             unregisterUnderlyingNetworkCallback()
             workerThread?.interrupt()
             workerThread = null
@@ -638,12 +634,13 @@ class DnsVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        stopVpn(userRequested = false)
+        stopVpn()
         super.onRevoke()
     }
 
     override fun onDestroy() {
-        stopVpn(userRequested = false)
+        scope.cancel()
+        stopVpn()
         super.onDestroy()
     }
 }

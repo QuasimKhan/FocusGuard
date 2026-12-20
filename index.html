@@ -1,1596 +1,2359 @@
-<!DOCTYPE html>
-<html lang="en" dir="ltr" class="dark scroll-smooth">
+<!doctype html>
+<html lang="en">
 
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
-  <title>FocusGuard by ECN™ — Reclaim Your Attention, Gaze & Time</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>FocusGuard 2.0 — App blocker and study timer for Android</title>
   <meta name="description"
-    content="Zero-bloat, 100% on-device Android shield developed by Educational Committee of Naseerpur (ECN) that blocks YouTube Shorts, Instagram Reels, distracting apps, and 130,000+ adult domains. Free forever." />
-  <link rel="icon" type="image/png" href="images/icon.png" />
+    content="Block distracting apps, pause short videos and build a study routine with FocusGuard. Explore the Android app, see real screenshots and download the latest release.">
+  <meta name="theme-color" content="#101715" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f8f5" media="(prefers-color-scheme: light)">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="FocusGuard for Android — Less scrolling. More focus.">
+  <meta property="og:description"
+    content="App rules, focus timers and daily insights. Free, open source and built by ECN.">
+  <meta property="og:image" content="https://quasimkhan.github.io/FocusGuard/images/v2/valley.webp">
+  <meta property="og:url" content="https://quasimkhan.github.io/FocusGuard/">
+  <link rel="canonical" href="https://quasimkhan.github.io/FocusGuard/">
+  <link rel="icon" type="image/svg+xml" href="images/v2/mark.svg">
+  <link rel="preload" href="fonts/jakarta.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/newsreader-italic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="images/v2/valley.webp" as="image">
+  <style>
+    @font-face {
+      font-family: Jakarta;
+      src: url("fonts/jakarta.woff2") format("woff2");
+      font-weight: 200 800;
+      font-display: swap
+    }
 
-  <!-- Authentic Quranic, Nastaliq Urdu & Modern UI Fonts -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:wght@400;700&family=Noto+Nastaliq+Urdu:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
-    rel="stylesheet" />
+    @font-face {
+      font-family: Newsreader;
+      src: url("fonts/newsreader-italic.woff2") format("woff2");
+      font-weight: 200 800;
+      font-style: italic;
+      font-display: swap
+    }
 
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          colors: {
-            void: '#04060A',
-            surface: '#0A0E16',
-            card: '#0F1521',
-            cardHover: '#141D2D',
-            stroke: '#1E293B',
-            strokeBright: '#334155',
-            skyAccent: '#38BDF8',
-            mint: '#34D399',
-            gold: '#FBBF24',
-            coral: '#FB7185',
-            ink: '#F8FAFC',
-            dim: '#94A3B8',
-          },
-          fontFamily: {
-            sans: ['"Plus Jakarta Sans"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
-            urdu: ['"Noto Nastaliq Urdu"', '"Amiri"', 'serif'],
-            quran: ['"Amiri Quran"', '"Amiri"', 'serif'],
-          },
-          keyframes: {
-            floatSlow: {
-              '0%, 100%': { transform: 'translateY(0px)' },
-              '50%': { transform: 'translateY(-6px)' },
-            },
-            radarPing: {
-              '0%': { transform: 'scale(0.85)', opacity: '0.65' },
-              '100%': { transform: 'scale(1.85)', opacity: '0' },
-            },
-            shimmer: {
-              '0%': { transform: 'translateX(-140%) skewX(-20deg)' },
-              '100%': { transform: 'translateX(320%) skewX(-20deg)' },
-            },
-            waveBar: {
-              '0%, 100%': { transform: 'scaleY(0.35)' },
-              '50%': { transform: 'scaleY(1)' },
-            },
-          },
-          animation: {
-            floatSlow: 'floatSlow 5.5s ease-in-out infinite',
-            radarPing: 'radarPing 2.6s cubic-bezier(0, 0, 0.2, 1) infinite',
-            shimmer: 'shimmer 3.6s ease-in-out infinite',
-            waveBar: 'waveBar 1.4s ease-in-out infinite',
-          },
-        },
-      },
-    };
-  </script>
+    :root {
+      --ink: #162923;
+      --muted: #50635d;
+      --teal: #006d60;
+      --deep: #00483f;
+      --mint: #c4f2e3;
+      --page: #f6f8f5;
+      --line: #dde6e0;
+      --paper: white;
+      --gap: clamp(18px, 5.5vw, 76px);
+      --wrap: 1200px;
+      --round: 24px;
+      --speed: 180ms;
+      color: var(--ink);
+      background: var(--page);
+      font: 100%/1.6 Jakarta, system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -webkit-text-size-adjust: 100%;
+    }
 
-  <style type="text/tailwindcss">
-    @layer base {
-      html, body {
-        max-width: 100%;
-        overflow-x: clip;
-      }
-      section[id] {
-        scroll-margin-top: 5.5rem;
+    * {
+      box-sizing: border-box
+    }
+
+    body,
+    h1,
+    h2,
+    h3,
+    p,
+    ul,
+    ol,
+    figure,
+    blockquote {
+      margin: 0
+    }
+
+    ul,
+    ol {
+      padding: 0;
+      list-style: none
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none
+    }
+
+    button {
+      background: none;
+      border: 0;
+      padding: 0;
+      font: inherit;
+      color: inherit;
+      cursor: pointer
+    }
+
+    img {
+      display: block;
+      max-width: 100%;
+      height: auto
+    }
+
+    :focus-visible {
+      outline: 3px solid #ad521e;
+      outline-offset: 4px
+    }
+
+    ::selection {
+      background: var(--mint);
+      color: var(--deep)
+    }
+
+    .wrap {
+      width: min(calc(100% - 2 * var(--gap)), var(--wrap));
+      margin-inline: auto
+    }
+
+    .skip {
+      position: fixed;
+      z-index: 10;
+      top: 6px;
+      left: 8px;
+      padding: 12px;
+      background: var(--paper);
+      transform: translateY(-150%)
+    }
+
+    .skip:focus {
+      transform: none
+    }
+
+    .symbols {
+      position: absolute;
+      width: 0;
+      height: 0;
+      overflow: hidden
+    }
+
+    .icon {
+      pointer-events: none;
+      width: 1.3em;
+      height: 1.3em;
+      flex: none;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.85;
+      stroke-linecap: round;
+      stroke-linejoin: round
+    }
+
+    .btn,
+    .circle,
+    .source,
+    .brand,
+    .text-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px
+    }
+
+    .btn,
+    .circle,
+    .source {
+      transition: background var(--speed), color var(--speed), box-shadow var(--speed), transform var(--speed)
+    }
+
+    .btn {
+      border-radius: 99px;
+      background: var(--teal);
+      color: white;
+      font-size: .9rem;
+      font-weight: 700;
+      padding: 13px 21px;
+      min-height: 51px;
+      line-height: 1.35;
+      text-align: center;
+      letter-spacing: -.015em;
+    }
+
+    .btn.compact {
+      min-height: 44px;
+      font-size: .8125rem;
+      padding: 10px 16px;
+      gap: 7px
+    }
+
+    .circle,
+    .source {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      flex: none
+    }
+
+    .circle,
+    .outline {
+      border: 1px solid #c8d6d0;
+      background: rgba(255, 255, 255, .76);
+      color: var(--ink)
+    }
+
+    .outline .icon {
+      color: var(--teal)
+    }
+
+    .circle:disabled {
+      opacity: .35;
+      cursor: default
+    }
+
+    .btn:active,
+    button:active {
+      transform: scale(.975)
+    }
+
+    .text-link {
+      gap: 6px;
+      color: var(--teal);
+      font-weight: 700;
+      min-height: 44px;
+      line-height: 1.4
+    }
+
+    .text-link .icon {
+      width: 1em
+    }
+
+    /* Navigation */
+    header {
+      position: relative;
+      z-index: 2;
+      padding-top: env(safe-area-inset-top);
+      background: var(--page)
+    }
+
+    .mast,
+    .actions {
+      display: flex;
+      align-items: center
+    }
+
+    .mast {
+      min-height: 76px;
+      justify-content: space-between;
+      gap: 8px
+    }
+
+    .brand {
+      font-weight: 800;
+      font-size: clamp(1.075rem, 4vw, 1.375rem);
+      letter-spacing: -.042em;
+      line-height: 1.2;
+      gap: 8px
+    }
+
+    .brand img {
+      width: clamp(33px, 7vw, 40px)
+    }
+
+    .actions {
+      gap: 6px
+    }
+
+    .source {
+      display: none
+    }
+
+    .menu {
+      border: none;
+      background: transparent;
+      margin-right: -9px
+    }
+
+    .menu[aria-expanded=false] .icon:last-child,
+    .menu[aria-expanded=true] .icon:first-child {
+      display: none
+    }
+
+    nav {
+      display: none
+    }
+
+    nav.open {
+      display: grid;
+      position: absolute;
+      top: calc(100% - 3px);
+      inset-inline: var(--gap);
+      background: white;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: 10px;
+      box-shadow: 0 16px 42px -14px #00382e38;
+    }
+
+    nav a {
+      padding: 12px 14px;
+      color: #334b43;
+      font-size: .92rem;
+      font-weight: 600
+    }
+
+    nav a:hover,
+    .source:hover {
+      color: var(--teal)
+    }
+
+    /* The valley meets the phone at the bottom of the mobile layout. */
+    .hero {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden
+    }
+
+    .landscape {
+      position: absolute;
+      z-index: -1;
+      bottom: 0;
+      right: 0;
+      max-width: none;
+      width: max(100%, 950px);
+      height: 62%;
+      object-fit: cover;
+      object-position: right bottom;
+      mask-image: linear-gradient(transparent, #000 34%);
+    }
+
+    .hero-grid {
+      display: grid;
+      padding-top: 42px;
+      gap: 40px;
+      align-items: center
+    }
+
+    .intro {
+      text-align: center
+    }
+
+    .version {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--deep);
+      background: #e4f3eb;
+      padding: 7px 14px;
+      line-height: 1.4;
+      border-radius: 8px;
+      font-size: .7875rem;
+      font-weight: 700;
+      border: 1px solid #c7e5d6;
+    }
+
+    .version span {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #008979
+    }
+
+    .version i {
+      height: 13px;
+      border-left: 1px solid #aacdc1
+    }
+
+    h1,
+    h2,
+    h3 {
+      text-wrap: balance;
+      line-height: 1.13
+    }
+
+    h1 {
+      font-weight: 735;
+      font-size: clamp(2.5rem, 12.4vw, 4.6rem);
+      letter-spacing: -.059em;
+      word-spacing: .035em;
+      margin: 23px 0 14px;
+      line-height: 1.07
+    }
+
+    h1 em,
+    h2 em {
+      font-family: Newsreader, Georgia, serif;
+      font-weight: 500;
+      color: var(--teal);
+      letter-spacing: -.053em;
+      word-spacing: .055em
+    }
+
+    h1 em {
+      display: inline-block;
+      font-size: 1.18em;
+      line-height: 1.04;
+      margin-top: .07em;
+      padding-right: .06em
+    }
+
+    .lede {
+      font-size: 1rem;
+      line-height: 1.65;
+      max-width: 31em;
+      margin-inline: auto;
+      color: #354e46;
+      font-weight: 500;
+      text-wrap: pretty
+    }
+
+    .cta,
+    .benefits,
+    .benefits li {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap
+    }
+
+    .cta {
+      gap: 10px;
+      margin: 25px 0 17px
+    }
+
+    .cta .btn {
+      padding: 12px 16px;
+      gap: 8px;
+      font-size: .865rem
+    }
+
+    .cta .btn:first-child {
+      box-shadow: 0 6px 17px -7px #006d6080
+    }
+
+    .cta .icon {
+      width: 1.42em;
+      height: 1.42em
+    }
+
+    .cta .btn:first-child .icon {
+      width: 1.6em;
+      height: 1.6em
+    }
+
+    .benefits {
+      gap: 6px 18px;
+      font-size: .795rem;
+      font-weight: 600;
+      color: var(--muted)
+    }
+
+    .benefits li {
+      gap: 4px
+    }
+
+    .benefits .icon {
+      color: var(--teal)
+    }
+
+    .product {
+      display: grid;
+      place-items: center;
+      position: relative;
+      min-width: 0;
+      padding-bottom: 38px
+    }
+
+    .phone {
+      --rim: 7px;
+      position: relative;
+      width: min(72vw, 258px);
+      padding: var(--rim);
+      border-radius: 14.4% / 7%;
+      background: #101413;
+      box-shadow: 0 0 0 1.5px #48514c, 0 0 0 3px #aab1af, 0 0 0 4.5px #313936,
+        0 3px 3px 5px #082c2624, 0 22px 35px -12px #00272065, 0 38px 55px -10px #00272040;
+      transition: transform .45s cubic-bezier(.22, .8, .38, 1);
+    }
+
+    .phone img {
+      width: 100%;
+      border-radius: 12% / 5.62%;
+      border-top: 13px solid #f6f8f5;
+      background: #f6f8f5
+    }
+
+    .phone::before,
+    .phone::after {
+      content: "";
+      position: absolute;
+      background: #101413
+    }
+
+    .phone::before {
+      width: 3.5%;
+      aspect-ratio: 1;
+      top: calc(20px + .1%);
+      left: 48.25%;
+      border-radius: 50%;
+      box-shadow: inset 0 0 0 2px #171c1e
+    }
+
+    .phone::after {
+      width: 3px;
+      height: 12%;
+      top: 22%;
+      right: -7px;
+      border-radius: 0 3px 3px 0;
+      background: linear-gradient(90deg, #a6b0aa, #29352e)
+    }
+
+    @media(max-width:389px) {
+      .actions .btn .icon {
+        display: none
       }
 
-      /* Authentic Nastaliq Urdu Typography & Line-Height Adjustments */
-      html[lang="ur"] body {
-        font-family: "Noto Nastaliq Urdu", "Amiri", serif;
-        line-height: 2.05;
+      .actions .btn {
+        font-size: .76rem;
+        padding-inline: 12px
       }
-      html[lang="ur"] h1,
-      html[lang="ur"] h2,
-      html[lang="ur"] h3,
-      html[lang="ur"] h4 {
-        line-height: 1.85;
+
+      .cta .btn {
+        padding-inline: 12px;
+        font-size: .8rem;
+        gap: 6px
       }
-      html[lang="ur"] p,
-      html[lang="ur"] span,
-      html[lang="ur"] a,
-      html[lang="ur"] button,
-      html[lang="ur"] div {
-        line-height: 1.95;
-      }
-      html[lang="ur"] .font-quran {
-        font-family: "Amiri Quran", "Amiri", serif !important;
-        line-height: 2.2 !important;
-      }
-      html[lang="ur"] .ltr-keep {
-        direction: ltr;
-        unicode-bidi: isolate;
-        font-family: "Plus Jakarta Sans", sans-serif;
+
+      .benefits {
+        gap: 6px 10px;
+        font-size: .74rem
       }
     }
 
-    @layer utilities {
-      .hero-mesh {
-        background-image:
-          radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.18), transparent 55%),
-          radial-gradient(circle at 85% 25%, rgba(52, 211, 153, 0.1), transparent 45%),
-          linear-gradient(to right, rgba(30, 41, 59, 0.25) 1px, transparent 1px),
-          linear-gradient(to bottom, rgba(30, 41, 59, 0.25) 1px, transparent 1px);
-        background-size: 100% 100%, 100% 100%, 32px 32px, 32px 32px;
+    @media(max-width:340px) {
+      .mast {
+        flex-wrap: wrap
       }
 
-      .bento-card {
-        @apply bg-card/90 border border-stroke rounded-2xl sm:rounded-3xl backdrop-blur-md transition-all duration-300;
+      .brand {
+        font-size: 1rem;
+        gap: 6px
       }
 
-      .bento-card:hover {
-        @apply border-strokeBright bg-cardHover/95 -translate-y-0.5 shadow-[0_20px_40px_-15px_rgba(0,0,0,0.7)];
+      .brand img {
+        width: 29px
       }
 
-      .reveal {
-        opacity: 0;
-        transform: translateY(16px);
-        transition: opacity 0.6s cubic-bezier(0.16, 1, 0.3, 1), transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+      .actions {
+        gap: 1px
       }
 
-      .reveal.in-view {
-        opacity: 1;
-        transform: translateY(0);
+      .cta {
+        display: grid
+      }
+    }
+
+    @media(min-width:600px) {
+      .source {
+        display: inline-flex;
+        font-size: 1.125rem
+      }
+
+      .cta {
+        gap: 14px;
+        margin: 32px 0 22px
+      }
+
+      .cta .btn {
+        font-size: 1rem;
+        min-height: 57px;
+        padding: 15px 24px;
+        gap: 11px
+      }
+
+      .benefits {
+        font-size: .875rem;
+        gap: 24px
+      }
+
+      .lede {
+        font-size: 1.125rem
+      }
+
+      .actions {
+        gap: 14px
+      }
+
+      .btn.compact {
+        font-size: .9rem;
+        padding: 12px 20px
+      }
+
+      .phone {
+        width: 276px
+      }
+
+      .product {
+        padding-bottom: 62px
+      }
+    }
+
+    @media(min-width:820px) {
+      .mast {
+        min-height: 88px
+      }
+
+      .landscape {
+        height: 96%;
+        width: 122%;
+        object-fit: fill;
+        mask-image: linear-gradient(transparent, #000 28%)
+      }
+
+      .hero-grid {
+        grid-template-columns: 55% 45%;
+        gap: 0;
+        padding: clamp(44px, 4.15vw, 76px) 0 clamp(68px, 6.2vw, 114px)
+      }
+
+      .intro {
+        text-align: left;
+        padding-bottom: min(54px, 3.5vw)
+      }
+
+      .cta,
+      .benefits {
+        justify-content: start
+      }
+
+      .lede {
+        margin: 0;
+        max-width: 26em;
+        font-size: clamp(1rem, 1.33vw, 1.1875rem);
+        line-height: 1.65
+      }
+
+      .version {
+        font-size: .85rem;
+        padding: 8px 16px
+      }
+
+      h1 {
+        font-size: clamp(3.45rem, 6.15vw, 5.45rem);
+        margin: 29px 0 16px
+      }
+
+      .product {
+        padding: 0
+      }
+
+      .phone {
+        width: clamp(232px, 20.6vw, 302px);
+        transform: rotate(4deg)
+      }
+
+      .cta .btn {
+        font-size: clamp(.88rem, 1.18vw, 1rem);
+        padding-inline: clamp(16px, 1.9vw, 28px)
+      }
+    }
+
+    @media(min-width:980px) {
+
+      nav,
+      nav.open {
+        display: flex;
+        align-items: center;
+        gap: clamp(18px, 2.5vw, 38px);
+        position: static;
+        background: none;
+        box-shadow: none;
+        border: 0;
+        padding: 0
+      }
+
+      nav a {
+        padding: 12px 0;
+        font-size: .9rem
+      }
+
+      .menu {
+        display: none
+      }
+
+      .actions {
+        gap: 18px
+      }
+
+      .brand {
+        gap: 11px
+      }
+    }
+
+    @media(min-width:1800px) {
+      .landscape {
+        width: 115%;
+        object-fit: cover;
+        object-position: center 80%
+      }
+    }
+
+
+    /* Screen catalog and product overview */
+    .section {
+      padding-block: clamp(60px, 7vw, 104px)
+    }
+
+    .features,
+    .setup {
+      background: var(--paper);
+      border-block: 1px solid var(--line)
+    }
+
+    .highlights {
+      display: grid;
+      gap: 26px;
+      padding-block: clamp(42px, 4.4vw, 70px)
+    }
+
+    .highlights>div {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      align-content: start;
+      column-gap: 15px
+    }
+
+    .badge-icon {
+      display: grid;
+      place-items: center;
+      grid-row: span 2;
+      width: 46px;
+      height: 46px;
+      border-radius: 15px;
+      background: #dcf4e9;
+      color: var(--teal);
+      font-size: 1.18rem
+    }
+
+    .highlights div:nth-child(2) .badge-icon {
+      background: #eaf3e1;
+      color: #416730
+    }
+
+    .highlights div:nth-child(3) .badge-icon {
+      background: #fcebdc;
+      color: #ad521e
+    }
+
+    .highlights div:nth-child(4) .badge-icon {
+      background: #e7edfb;
+      color: #506184
+    }
+
+    h3,
+    .shot-label {
+      font-size: 1.125rem;
+      letter-spacing: -.035em;
+      font-weight: 750;
+      line-height: 1.35
+    }
+
+    .highlights p,
+    .shot-desc,
+    .steps p,
+    .answers,
+    .community p:not(.overline),
+    footer {
+      color: var(--muted);
+      font-size: .925rem;
+      line-height: 1.72;
+    }
+
+    .highlights p,
+    .steps p {
+      margin-top: 6px
+    }
+
+    .section-head,
+    .controls,
+    .stores,
+    .links {
+      display: flex;
+      align-items: center;
+      gap: 10px
+    }
+
+    .section-head {
+      justify-content: space-between;
+      align-items: end;
+      flex-wrap: wrap;
+      margin-bottom: 30px;
+      row-gap: 16px
+    }
+
+    h2 {
+      font-size: clamp(2rem, 4.2vw, 3.6rem);
+      letter-spacing: -.058em;
+      font-weight: 720
+    }
+
+    h2 em {
+      font-size: 1.13em;
+      margin-left: .045em
+    }
+
+    .overline {
+      font-size: .745rem;
+      line-height: 1.5;
+      letter-spacing: .15em;
+      text-transform: uppercase;
+      color: var(--teal);
+      font-weight: 800;
+      margin-bottom: 12px
+    }
+
+    .section-head .circle {
+      color: var(--deep);
+      background: transparent
+    }
+
+    .reel {
+      --space: 18px;
+      --visible: 1.12;
+      display: grid;
+      grid-auto-flow: column;
+      gap: var(--space);
+      grid-auto-columns: calc((100% + var(--space)) / var(--visible) - var(--space));
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      overscroll-behavior-inline: contain;
+      scrollbar-width: none;
+      scroll-padding-inline: 1px;
+    }
+
+    .reel::-webkit-scrollbar {
+      display: none
+    }
+
+    .reel li {
+      scroll-snap-align: start;
+      min-width: 0
+    }
+
+    .shot {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      background: linear-gradient(155deg, #ffffff50, transparent 65%), var(--tint);
+      border-radius: var(--round);
+      padding: 22px 0 0;
+      aspect-ratio: .79;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .shot:focus-visible {
+      outline-offset: -4px
+    }
+
+    .shot-label {
+      width: 100%;
+      padding-inline: 22px 46px;
+      font-size: 1.23rem
+    }
+
+    .shot .icon {
+      position: absolute;
+      right: 20px;
+      top: 26px;
+      width: 19px;
+      height: 19px
+    }
+
+    .shot img,
+    .setup-art img {
+      width: 73%;
+      flex: none;
+      border: 5px solid #243931;
+      border-radius: 12% / 5.7%;
+      box-shadow: 0 12px 36px -5px #19352f38;
+      transition: transform .35s ease;
+    }
+
+    .shot-desc {
+      margin: 17px 4px 0;
+      line-height: 1.6;
+      text-wrap: pretty
+    }
+
+    .reel-track {
+      height: 3px;
+      background: var(--line);
+      margin-top: 32px;
+      border-radius: 3px;
+      overflow: hidden
+    }
+
+    .reel-track span {
+      display: block;
+      height: 100%;
+      background: var(--teal);
+      border-radius: 3px
+    }
+
+    .setup-grid,
+    .split {
+      display: grid;
+      gap: 36px
+    }
+
+    .steps {
+      counter-reset: step;
+      margin: 28px 0 12px;
+      display: grid;
+      gap: 22px
+    }
+
+    .steps li {
+      position: relative;
+      padding: 3px 0 0 54px;
+      counter-increment: step
+    }
+
+    .steps li::before {
+      content: counter(step);
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 37px;
+      height: 37px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      font-weight: 750;
+      color: var(--deep);
+      background: #def4e9
+    }
+
+    .setup-art {
+      width: 100%;
+      aspect-ratio: 1.06;
+      overflow: hidden;
+      position: relative;
+      border-radius: var(--round);
+      background: linear-gradient(#f6f8f5aa, #006d600a), url("images/v2/valley.webp") 93% bottom / cover;
+    }
+
+    .setup-art img {
+      position: absolute;
+      top: 10%;
+      width: 63%;
+      left: 18.5%;
+      border-width: 7px;
+      transform: rotate(-5deg)
+    }
+
+    .setup .text-link {
+      margin-left: 54px
+    }
+
+    .split h2+.text-link,
+    .community .text-link {
+      margin-top: 16px
+    }
+
+    .answers {
+      border-top: 1px solid #cddbd3
+    }
+
+    details {
+      border-bottom: 1px solid #cddbd3;
+      padding-block: 0 18px
+    }
+
+    details:not([open]) {
+      padding-bottom: 0
+    }
+
+    summary {
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 21px 0;
+      gap: 18px;
+      list-style: none;
+      font-size: 1.015rem;
+      letter-spacing: -.023em;
+      color: var(--ink);
+      font-weight: 700;
+      line-height: 1.45;
+    }
+
+    summary::-webkit-details-marker {
+      display: none
+    }
+
+    summary::after {
+      content: "";
+      width: 16px;
+      height: 16px;
+      flex: none;
+      background: linear-gradient(var(--teal) 0 0) center / 2px 100% no-repeat,
+        linear-gradient(var(--teal) 0 0) center / 100% 2px no-repeat
+    }
+
+    details[open] summary::after {
+      background-size: 0 0, 100% 2px
+    }
+
+    .answers p+p,
+    .reading li {
+      margin-top: 12px
+    }
+
+    .answers a,
+    .stores a {
+      text-decoration: underline;
+      text-underline-offset: 4px
+    }
+
+    .answers a {
+      color: var(--teal);
+      font-weight: 650
+    }
+
+    .download {
+      background: var(--deep);
+      color: var(--paper);
+      padding: clamp(36px, 5vw, 76px) var(--gap);
+      border-radius: var(--round);
+      text-align: center;
+    }
+
+    .download-mark {
+      margin: 0 auto 24px;
+      box-shadow: 0 8px 18px #052f3247;
+      border-radius: 30%
+    }
+
+    .download p {
+      margin: 15px auto 26px;
+      max-width: 29em;
+      color: #d5eae4
+    }
+
+    .download .btn {
+      background: var(--mint);
+      color: var(--deep)
+    }
+
+    .stores {
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 5px 22px;
+      margin-top: 15px;
+      font-size: .875rem;
+      font-weight: 600
+    }
+
+    .stores a,
+    .links a {
+      padding: 10px 0
+    }
+
+    .community h2 {
+      margin-bottom: 16px
+    }
+
+    .community p {
+      max-width: 32em
+    }
+
+    blockquote {
+      padding-block: 12px 20px
+    }
+
+    blockquote+blockquote {
+      border-top: 1px solid var(--line)
+    }
+
+    .community blockquote p[lang=ar] {
+      font: 1.4rem/2 Georgia, serif;
+      color: var(--deep)
+    }
+
+    cite {
+      display: block;
+      margin-top: 4px;
+      font-size: .85rem;
+      font-style: normal;
+      font-weight: 700
+    }
+
+    footer {
+      padding: 34px 0 max(34px, env(safe-area-inset-bottom));
+      border-top: 1px solid var(--line);
+      background: white
+    }
+
+    footer .wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 17px 30px;
+      align-items: center;
+      justify-content: space-between
+    }
+
+    footer .brand {
+      color: var(--ink);
+      font-size: 1.15rem
+    }
+
+    footer .brand img {
+      width: 34px
+    }
+
+    .links {
+      gap: 0 22px;
+      flex-wrap: wrap
+    }
+
+    footer strong {
+      color: var(--teal)
+    }
+
+    @media(min-width:520px) {
+      .highlights {
+        grid-template-columns: 1fr 1fr;
+        column-gap: 32px
+      }
+
+      .highlights>div {
+        display: block
+      }
+
+      .badge-icon {
+        margin-bottom: 18px
+      }
+
+      .reel {
+        --visible: 2
+      }
+
+      .setup-art {
+        max-width: 490px;
+        margin: auto
+      }
+    }
+
+    @media(min-width:820px) {
+      .reel {
+        --visible: 3
+      }
+
+      .setup-grid {
+        grid-template-columns: 1.08fr 1fr;
+        align-items: center;
+        gap: 6vw
+      }
+
+      .setup-grid>div:first-child {
+        order: 2
+      }
+
+      .setup-art {
+        aspect-ratio: .87;
+        max-width: none
+      }
+
+      .split {
+        grid-template-columns: .85fr 1.25fr;
+        gap: 6vw
+      }
+
+      .split h2 {
+        max-width: 8em
+      }
+
+      .highlights p,
+      .steps p,
+      .answers,
+      .community p:not(.overline) {
+        font-size: 1rem
+      }
+
+      summary {
+        font-size: 1.125rem;
+        padding-block: 25px
+      }
+
+      .section-head {
+        margin-bottom: 38px
+      }
+
+      .controls .circle {
+        width: 48px;
+        height: 48px
+      }
+
+      .steps {
+        margin: 34px 0 20px;
+        gap: 26px
+      }
+
+      .steps h3 {
+        font-size: 1.25rem
+      }
+    }
+
+    @media(min-width:1020px) {
+      .highlights {
+        grid-template-columns: repeat(4, 1fr);
+        gap: 0
+      }
+
+      .highlights>div {
+        padding-inline: clamp(22px, 2.7vw, 42px)
+      }
+
+      .highlights>div:first-child {
+        padding-left: 0
+      }
+
+      .highlights>div:last-child {
+        padding-right: 0
+      }
+
+      .highlights>div+div {
+        border-left: 1px solid var(--line)
+      }
+
+      .highlights p {
+        font-size: .94rem
+      }
+
+      .reel {
+        --visible: 4;
+        --space: 20px
+      }
+
+      .setup-art {
+        aspect-ratio: 1
+      }
+
+      .setup-art img {
+        width: 56%;
+        left: 22%
+      }
+    }
+
+    @media(min-width:1500px) {
+
+      .split,
+      .setup-grid {
+        gap: 96px
+      }
+    }
+
+    @media(max-width:519px) {
+      .section-head h2 {
+        font-size: clamp(1.65rem, 7.5vw, 2.1rem)
+      }
+
+      .section-head {
+        margin-bottom: 24px
+      }
+
+      .section-head .controls {
+        gap: 5px
+      }
+
+      .reel {
+        margin-right: calc(-1 * var(--gap));
+        padding-right: var(--gap);
+        --visible: 1.09;
+        --space: 13px
+      }
+
+      .reel li:last-child {
+        scroll-snap-align: end
+      }
+
+      .reel {
+        scroll-padding-right: var(--gap)
+      }
+
+      .setup .text-link {
+        margin-left: 0
+      }
+
+      .download p {
+        font-size: .94rem
+      }
+    }
+
+
+    /* The same tour opens from the hero or any screenshot. */
+    html:has(dialog[open]) {
+      overflow: hidden
+    }
+
+    dialog {
+      border: 0;
+      border-radius: var(--round);
+      padding: 0;
+      width: min(94vw, 460px);
+      max-width: 100%;
+      max-height: 94vh;
+      max-height: 94dvh;
+      background: var(--page);
+      color: var(--ink);
+      margin: auto;
+      box-shadow: 0 20px 70px #041d1b40;
+      overscroll-behavior: contain;
+    }
+
+    dialog::backdrop {
+      background: #08231ed1;
+      backdrop-filter: blur(6px)
+    }
+
+    .window {
+      padding: clamp(19px, 5vw, 32px)
+    }
+
+    .dialog-head,
+    .tour-main,
+    .other-stores a {
+      display: flex;
+      align-items: center;
+      justify-content: space-between
+    }
+
+    .dialog-head {
+      font-size: .86rem;
+      line-height: 1.3;
+      font-weight: 700;
+      color: var(--deep)
+    }
+
+    .window .circle {
+      background: transparent;
+      color: inherit
+    }
+
+    #installer h2 {
+      font-size: clamp(1.7rem, 6vw, 2rem);
+      margin: 22px 0 12px
+    }
+
+    #installer .window>p,
+    .caption p {
+      font-size: .9rem;
+      color: var(--muted);
+      text-wrap: pretty
+    }
+
+    .release {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 16px 19px;
+      border-radius: 16px;
+      background: var(--teal);
+      color: white;
+      font-weight: 700;
+      margin-top: 22px;
+    }
+
+    .release .icon:last-child {
+      margin-left: auto;
+      width: 1em
+    }
+
+    #installer .window #release-status {
+      margin: 8px auto 18px;
+      text-align: center;
+      font-size: .8rem
+    }
+
+    .other-stores a {
+      min-height: 50px;
+      padding: 10px 2px;
+      font-size: .93rem;
+      font-weight: 650;
+      border-top: 1px solid var(--line)
+    }
+
+    .other-stores .icon {
+      color: var(--muted);
+      width: 17px
+    }
+
+    #installer .text-link {
+      margin-top: 10px;
+      font-size: .875rem
+    }
+
+    #viewer {
+      width: min(96vw, 640px)
+    }
+
+    .tour-window {
+      padding: 14px clamp(12px, 4vw, 26px) 22px
+    }
+
+    .tour-main {
+      gap: 8px;
+      margin-block: 12px 22px
+    }
+
+    #slide-link {
+      min-width: 0;
+      display: block;
+      cursor: zoom-in;
+      touch-action: pan-y pinch-zoom
+    }
+
+    #slide {
+      width: auto;
+      max-height: 61vh;
+      max-height: min(65dvh, calc(92dvh - 212px));
+      min-height: 170px;
+      margin: auto;
+      border-radius: 16px;
+      box-shadow: 0 0 0 3px #243931, 0 12px 24px #16292322;
+    }
+
+    .caption {
+      max-width: 400px;
+      margin-inline: auto;
+      text-align: center
+    }
+
+    .caption h3 {
+      margin-bottom: 6px
+    }
+
+    @media(orientation:landscape) and (max-height:555px) {
+      .tour-window {
+        position: relative;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        align-items: center;
+        gap: 18px;
+        padding: 16px
+      }
+
+      .tour-window .dialog-head {
+        position: absolute;
+        top: 8px;
+        right: 12px;
+        left: 52%
+      }
+
+      #slide {
+        max-height: 80dvh
+      }
+
+      .caption {
+        text-align: left;
+        padding-top: 38px
+      }
+    }
+
+    @media(hover:hover) {
+
+      .btn:hover,
+      .circle:enabled:hover {
+        transform: translateY(-2px);
+        background: var(--deep);
+        color: white;
+        box-shadow: 0 6px 20px #00483f1a
+      }
+
+      .outline:hover .icon {
+        color: inherit
+      }
+
+      .text-link:hover,
+      footer a:hover,
+      .other-stores a:hover {
+        text-decoration: underline;
+        text-underline-offset: 5px
+      }
+
+      .shot:hover img {
+        transform: translateY(-9px)
+      }
+
+      .download .btn:hover {
+        color: var(--deep);
+        background: white
+      }
+
+      .release:hover {
+        background: var(--deep)
+      }
+    }
+
+    @media(prefers-reduced-motion:no-preference) {
+      html {
+        scroll-behavior: smooth
+      }
+
+      dialog[open] {
+        animation: enter .2s ease-out
+      }
+
+      @keyframes enter {
+        from {
+          opacity: 0;
+          transform: translateY(12px)
+        }
+      }
+    }
+
+    @media(prefers-reduced-motion:reduce) {
+
+      *,
+      *::before,
+      *::after {
+        transition: none !important
+      }
+    }
+
+    @media(prefers-color-scheme:dark) {
+      :root {
+        color-scheme: dark;
+        --page: #101715;
+        --paper: #192320;
+        --ink: #e7f0ea;
+        --muted: #b3c6be;
+        --line: #33443f
+      }
+
+      .landscape {
+        filter: brightness(.48) saturate(.9);
+        opacity: .85;
+        mask-image: linear-gradient(transparent, #000 52%)
+      }
+
+      .hero:after {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset: 0;
+        background: linear-gradient(180deg, #101715 35%, transparent 78%)
+      }
+
+      @media(min-width:820px) {
+        .hero:after {
+          background: linear-gradient(105deg, #101715 10%, #101715c4 43%, transparent 67%)
+        }
+      }
+
+      .version {
+        background: #124d43;
+        color: #b8f4e5;
+        border-color: #236b5e
+      }
+
+      .version span {
+        background: #78dbc3
+      }
+
+      .version i {
+        border-color: #478578
+      }
+
+      nav.open,
+      footer,
+      .circle,
+      .outline {
+        background: var(--paper)
+      }
+
+      nav a,
+      .lede,
+      .benefits,
+      footer .brand {
+        color: var(--ink)
+      }
+
+      .overline,
+      h1 em,
+      h2 em,
+      .text-link,
+      .outline .icon,
+      .section-head .circle,
+      .dialog-head,
+      .answers a,
+      footer strong,
+      .community blockquote p[lang=ar],
+      .benefits .icon,
+      nav a:hover,
+      .source:hover {
+        color: #78dbc3
+      }
+
+      .btn:not(.outline),
+      .release {
+        background: #78dbc3;
+        color: #00382e
+      }
+
+      .shot {
+        color: #162923
+      }
+
+      .answers,
+      details,
+      .circle,
+      .outline {
+        border-color: var(--line)
+      }
+
+      summary::after {
+        filter: brightness(2.4)
+      }
+
+      .download {
+        color: var(--ink)
+      }
+
+      @media(min-width:980px) {
+        nav.open {
+          background: transparent
+        }
+      }
+    }
+
+    @media print {
+
+      header,
+      .cta,
+      .controls,
+      .reel-track,
+      .product,
+      .landscape,
+      .setup-art,
+      dialog {
+        display: none
+      }
+
+      .hero-grid {
+        display: block
+      }
+
+      .reel {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        grid-auto-flow: row
+      }
+
+      section {
+        break-inside: avoid
       }
     }
   </style>
 </head>
 
-<body class="bg-void text-ink font-sans antialiased selection:bg-skyAccent/30 selection:text-skyAccent relative">
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-github" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none"
+        d="M12 .8a11.5 11.5 0 0 0-3.63 22.41c.57.11.78-.24.78-.55l-.01-2.14c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.11-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a10.98 10.98 0 0 1 5.77 0c2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04a4.47 4.47 0 0 1 1.18 3.09c0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14l-.01 3.15c0 .31.2.67.79.55A11.5 11.5 0 0 0 12 .8Z" />
+    </symbol>
+    <symbol id="i-android" viewBox="0 0 24 24">
+      <path d="M6.6 8.4 4.5 4.7M17.4 8.4l2.1-3.7" stroke-width="1.35" />
+      <path fill="currentColor" fill-rule="evenodd" stroke="none"
+        d="M.5 18.8C.9 12.1 5.4 7.15 12 7.15s11.1 4.95 11.5 11.65ZM7 13.2a1.18 1.18 0 1 0 0 2.36 1.18 1.18 0 0 0 0-2.36m10 0a1.18 1.18 0 1 0 0 2.36 1.18 1.18 0 0 0 0-2.36" />
+    </symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24">
+      <path d="M3 6h18M3 12h18M3 18h18" />
+    </symbol>
+    <symbol id="i-close" viewBox="0 0 24 24">
+      <path d="m5 5 14 14M19 5 5 19" />
+    </symbol>
+    <symbol id="i-download" viewBox="0 0 24 24">
+      <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+    </symbol>
+    <symbol id="i-up" viewBox="0 0 24 24">
+      <path d="M5 19 19 5M6 5h13v13" />
+    </symbol>
+    <symbol id="i-next" viewBox="0 0 24 24">
+      <path d="M3 12h17m-7-7 7 7-7 7" />
+    </symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24">
+      <path d="M21 12H4m7 7-7-7 7-7" />
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24">
+      <path d="m5 12 5 5L20 7" stroke-width="2.4" />
+    </symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24">
+      <path d="M14 4h6v6M4 14v6h6M14 10l6-6M4 20l6-6" />
+    </symbol>
+    <symbol id="i-play" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="10" />
+      <path fill="currentColor" stroke="none" d="M9.5 7.4v9.2l7.6-4.6z" />
+    </symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24">
+      <path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8.5 11.5l2.5 2.4 4.8-5" />
+    </symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24">
+      <circle cx="12" cy="13.5" r="8.5" />
+      <path d="M9 2h6m-3 0v3m6 2 2-2m-8 4v5l3 1.5" />
+    </symbol>
+    <symbol id="i-bars" viewBox="0 0 24 24">
+      <path d="M5 20v-8M12 20V4m7 16V8" stroke-width="3" />
+    </symbol>
+    <symbol id="i-leaf" viewBox="0 0 24 24">
+      <path d="M5.6 18.7C-1 5.5 14 7.7 20.8 2.5 21 16.5 16 23 5.6 18.7Zm-2 2.8Q8 15 15 11" />
+    </symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24">
+      <rect x="4" y="10" width="16" height="11" rx="3" />
+      <path d="M7 10V7a5 5 0 1 1 10 0v3m-5 5v2" />
+    </symbol>
+  </svg>
 
-  <!-- Full-Bleed Ambient Hero Mesh Behind Navbar & Hero -->
-  <div aria-hidden="true" class="hero-mesh pointer-events-none fixed inset-x-0 top-0 h-[760px] -z-10"></div>
-
-  <!-- Floating Glass Pill Navigation -->
-  <header class="sticky top-0 z-40 px-3 sm:px-5 pt-3">
-    <nav
-      class="max-w-5xl mx-auto h-14 px-3 sm:px-5 rounded-2xl bg-surface/80 border border-stroke/90 backdrop-blur-xl flex items-center justify-between gap-2 shadow-[0_10px_30px_rgba(0,0,0,0.55)]">
-      <a href="#" class="flex items-center gap-2 min-w-0">
-        <img src="images/icon.png" alt="FocusGuard" class="w-8 h-8 rounded-xl border border-strokeBright shrink-0" />
-        <div class="flex items-center gap-1.5 min-w-0">
-          <span class="font-extrabold text-sm sm:text-base tracking-tight truncate ltr-keep">FocusGuard</span>
-          <span
-            class="text-[10px] font-bold tracking-wider text-skyAccent bg-skyAccent/10 border border-skyAccent/25 px-1.5 py-0.5 rounded-md shrink-0 ltr-keep">
-            by ECN™
-          </span>
-        </div>
-      </a>
-
-      <div class="hidden md:flex items-center gap-5 text-xs font-semibold text-dim">
-        <a href="#studies" data-i18n="nav_research" class="hover:text-ink transition-colors">Research</a>
-        <a href="#engine" data-i18n="nav_engine" class="hover:text-ink transition-colors">Engine</a>
-        <a href="#screens" data-i18n="nav_interface" class="hover:text-ink transition-colors">Interface</a>
-        <a href="#setup" data-i18n="nav_setup" class="hover:text-ink transition-colors">Setup</a>
-        <a href="#ecn" data-i18n="nav_ecn" class="hover:text-ink transition-colors">About ECN</a>
-        <!-- Language Toggle Button (English <-> Urdu Nastaliq) -->
-        <!-- <button type="button" id="lang-toggle-btn" aria-label="Switch language between English and Urdu"
-          class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-card border border-strokeBright text-ink hover:border-mint hover:text-mint font-bold text-xs transition-all cursor-pointer">
-          <svg class="w-3.5 h-3.5 text-mint shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2">
-            <circle cx="12" cy="12" r="10" />
-            <line x1="2" y1="12" x2="22" y2="12" />
-            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-          </svg>
-          <span id="lang-toggle-label" class="font-urdu text-xs leading-none">اردو</span>
-        </button> -->
-      </div>
-
-      <div class="flex items-center gap-1.5 shrink-0">
-
-
-        <a href="https://github.com/quasimkhan/FocusGuard/releases/latest" download
-          class="js-direct-apk inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-skyAccent text-void font-extrabold text-xs hover:brightness-110 active:scale-95 transition-all">
-          <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" />
-            <line x1="12" y1="15" x2="12" y2="3" />
-          </svg>
-          <span data-i18n="nav_get_apk">Get APK</span>
-        </a>
-
-        <button type="button" id="mobile-menu-btn" aria-label="Toggle navigation menu" aria-expanded="false"
-          class="md:hidden w-8 h-8 rounded-xl bg-card border border-stroke text-dim hover:text-ink flex items-center justify-center transition-colors">
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-            <line x1="4" y1="7" x2="20" y2="7" />
-            <line x1="4" y1="12" x2="20" y2="12" />
-            <line x1="4" y1="17" x2="20" y2="17" />
-          </svg>
-        </button>
-      </div>
-    </nav>
-
-    <!-- Mobile Dropdown Drawer -->
-    <div id="mobile-menu"
-      class="hidden md:hidden w-full mt-2 p-3 rounded-2xl bg-surface/95 border border-strokeBright backdrop-blur-xl shadow-2xl">
-      <div class="grid grid-cols-2 gap-1.5 text-xs font-bold text-dim">
-        <a href="#studies" data-i18n="mob_research"
-          class="mobile-nav-link px-3 py-2.5 rounded-xl hover:bg-card hover:text-ink">Clinical Research</a>
-        <a href="#engine" data-i18n="mob_engine"
-          class="mobile-nav-link px-3 py-2.5 rounded-xl hover:bg-card hover:text-ink">Shield Engine</a>
-        <a href="#screens" data-i18n="mob_interface"
-          class="mobile-nav-link px-3 py-2.5 rounded-xl hover:bg-card hover:text-ink">App Interface</a>
-        <a href="#setup" data-i18n="mob_setup"
-          class="mobile-nav-link px-3 py-2.5 rounded-xl hover:bg-card hover:text-ink">Setup Guide</a>
-        <a href="#ecn" data-i18n="mob_ecn" class="mobile-nav-link px-3 py-2.5 rounded-xl hover:bg-card">About ECN™</a>
-        <a href="https://github.com/quasimkhan/FocusGuard/wiki" target="_blank" rel="noopener" data-i18n="mob_wiki"
-          class="mobile-nav-link px-3 py-2.5 rounded-xl hover:bg-card hover:text-ink">GitHub Wiki ↗</a>
-        <!-- Language Toggle Button (English <-> Urdu Nastaliq) -->
-        <!-- <button type="button" id="lang-toggle-btn" aria-label="Switch language between English and Urdu"
-          class="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-card border border-strokeBright text-ink hover:border-mint hover:text-mint font-bold text-xs transition-all cursor-pointer">
-          <svg class="w-3.5 h-3.5 text-mint shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            stroke-width="2">
-            <circle cx="12" cy="12" r="10" />
-            <line x1="2" y1="12" x2="22" y2="12" />
-            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-          </svg>
-          <span id="lang-toggle-label" class="font-urdu text-xs leading-none">اردو</span>
-        </button> -->
+  <a class="skip" href="#main">Skip to content</a>
+  <header id="home">
+    <div class="wrap mast">
+      <a class="brand" href="#home" aria-label="FocusGuard home"><img src="images/v2/mark.svg" alt="" width="40"
+          height="40">FocusGuard</a>
+      <nav id="main-nav" aria-label="Main navigation">
+        <a href="#engine">Features</a>
+        <a href="#screens">Screenshots</a>
+        <a href="#setup">Setup</a>
+        <a href="#faq">FAQ</a>
+        <a href="#ecn">About ECN</a>
+      </nav>
+      <div class="actions">
+        <a class="source" href="https://github.com/quasimkhan/FocusGuard" aria-label="Source code on GitHub"><svg
+            class="icon" aria-hidden="true">
+            <use href="#i-github" />
+          </svg></a>
+        <a href="#download" class="btn compact" data-install><svg class="icon" aria-hidden="true">
+            <use href="#i-download" />
+          </svg> Download</a>
+        <button type="button" class="menu circle" aria-label="Menu" aria-expanded="false" aria-controls="main-nav"><svg
+            class="icon" aria-hidden="true">
+            <use href="#i-menu" />
+          </svg><svg class="icon" aria-hidden="true">
+            <use href="#i-close" />
+          </svg></button>
       </div>
     </div>
   </header>
-
-  <!-- Hero Section -->
-  <section class="pt-6 pb-12 sm:pt-12 sm:pb-20 px-4 sm:px-6">
-    <div class="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-      <!-- Left Copy & Actions -->
-      <div id="hero-copy-col" class="lg:col-span-7 text-center lg:text-left reveal">
-        <div
-          class="inline-flex flex-wrap items-center justify-center gap-2 px-3 py-1 rounded-full bg-mint/10 border border-mint/30 text-mint text-[10px] sm:text-[11px] font-extrabold tracking-wider uppercase mb-4">
-
-          <span data-i18n="hero_badge">Free Forever · Zero Ads · 100% Offline</span>
-        </div>
-
-        <h1 class="text-[1.85rem] sm:text-5xl lg:text-[3.3rem] font-extrabold tracking-tight leading-[1.12] mb-4">
-          <span data-i18n="hero_title_1">Surgical Protection Against</span>
-          <span data-i18n="hero_title_2"
-            class="bg-gradient-to-r from-skyAccent via-mint to-skyAccent bg-clip-text text-transparent">
-            Digital Addiction.
-          </span>
-        </h1>
-
-        <p data-i18n="hero_desc" class="text-dim text-sm sm:text-base max-w-xl mx-auto lg:mx-0 mb-5 leading-relaxed">
-          Block YouTube Shorts, Instagram Reels, distracting apps, and 130,000+ adult domains—entirely on-device with
-          zero servers, zero tracking, and zero battery drain.
-        </p>
-
-        <!-- Primary & Store Downloads -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-xl mx-auto lg:mx-0 mb-3">
-          <a href="https://github.com/quasimkhan/FocusGuard/releases/latest" download
-            class="js-direct-apk sm:col-span-2 relative overflow-hidden inline-flex items-center justify-center gap-2 px-4 py-3.5 rounded-2xl bg-gradient-to-r from-skyAccent to-mint text-void font-extrabold text-xs sm:text-sm shadow-[0_10px_30px_rgba(56,189,248,0.28)] hover:brightness-105 active:scale-[0.99] transition-all">
-            <span
-              class="pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/45 to-transparent animate-shimmer"></span>
-            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-            <span id="hero-apk-label" class="truncate">Download Direct APK</span>
-          </a>
-
-          <a href="https://indusapp.store/9o4g51w8" target="_blank" rel="noopener"
-            class="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-card border border-stroke text-xs sm:text-sm font-bold text-ink hover:border-skyAccent transition-colors">
-            <span class="w-2 h-2 rounded-full bg-skyAccent shrink-0"></span>
-            <span data-i18n="hero_indus">Indus Appstore (PhonePe)</span>
-          </a>
-
-          <a href="https://apkpure.com/p/com.focusguard.app" target="_blank" rel="noopener"
-            class="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-card border border-stroke text-xs sm:text-sm font-bold text-ink hover:border-mint transition-colors">
-            <span class="w-2 h-2 rounded-full bg-mint shrink-0"></span>
-            <span data-i18n="hero_apkpure">APKPure</span>
-          </a>
-
-          <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/quasimkhan/FocusGuard"
-            target="_blank" rel="noopener"
-            class="sm:col-span-2 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-surface border border-stroke/80 text-xs font-semibold text-dim hover:text-ink hover:border-strokeBright transition-colors">
-            <svg class="w-3.5 h-3.5 text-skyAccent shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              stroke-width="2">
-              <polyline points="23 4 23 10 17 10" />
-              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-            </svg>
-            <span data-i18n="hero_obtainium">Add to Obtainium for Auto-Updates</span>
-          </a>
-        </div>
-
-        <div id="release-status" class="text-[11px] text-dim mb-5 break-words">
-          Resolving verified release binary from GitHub...
-        </div>
-
-        <!-- Compact Metric Chips -->
-        <div class="grid grid-cols-3 gap-2 max-w-md mx-auto lg:mx-0">
-          <div class="bg-card/85 border border-stroke rounded-2xl p-2.5 text-center">
-            <div data-i18n="metric_1_val" class="text-sm sm:text-lg font-extrabold text-mint">0 Bytes</div>
-            <div data-i18n="metric_1_lbl" class="text-[10px] text-dim font-medium">Data Tracked</div>
+  <main id="main">
+    <section class="hero" aria-labelledby="intro">
+      <img class="landscape" src="images/v2/valley.webp" width="1964" height="800" alt="" fetchpriority="high">
+      <div class="wrap hero-grid">
+        <div class="intro">
+          <p class="version"><span></span> FocusGuard 2.0 <i></i> Android 8+</p>
+          <h1 id="intro">Less scrolling.<br><em>More focus.</em></h1>
+          <p class="lede">Block distracting apps, skip Shorts and Reels, and make time for deep work with a built-in
+            study timer.</p>
+          <div class="cta">
+            <a class="btn" href="#download" data-install><svg class="icon" aria-hidden="true">
+                <use href="#i-android" />
+              </svg> Download for Android</a>
+            <a class="btn outline" href="#screens" data-tour><svg class="icon" aria-hidden="true">
+                <use href="#i-play" />
+              </svg> App tour</a>
           </div>
-          <div class="bg-card/85 border border-stroke rounded-2xl p-2.5 text-center">
-            <div data-i18n="metric_2_val" class="text-sm sm:text-lg font-extrabold text-skyAccent">130k+</div>
-            <div data-i18n="metric_2_lbl" class="text-[10px] text-dim font-medium">Domains Blocked</div>
-          </div>
-          <div class="bg-card/85 border border-stroke rounded-2xl p-2.5 text-center">
-            <div data-i18n="metric_3_val" class="text-sm sm:text-lg font-extrabold text-gold">100%</div>
-            <div data-i18n="metric_3_lbl" class="text-[10px] text-dim font-medium">On-Device VPN</div>
-          </div>
+          <ul class="benefits">
+            <li><svg class="icon" aria-hidden="true">
+                <use href="#i-check" />
+              </svg> Free</li>
+            <li><svg class="icon" aria-hidden="true">
+                <use href="#i-check" />
+              </svg> No ads</li>
+            <li><svg class="icon" aria-hidden="true">
+                <use href="#i-check" />
+              </svg> No account</li>
+          </ul>
+        </div>
+        <div class="product">
+          <a class="phone" href="images/v2/focus.webp" data-tour aria-label="Open the FocusGuard dashboard screenshot">
+            <img src="images/v2/focus.webp" width="900" height="1920" fetchpriority="high"
+              alt="FocusGuard home screen with 85 of 120 focus minutes and a seven-day streak">
+          </a>
         </div>
       </div>
-
-      <!-- Right Interactive Device Mockup -->
-      <div class="lg:col-span-5 flex justify-center reveal mt-2 lg:mt-0">
-        <div class="relative w-full max-w-[260px] sm:max-w-[300px]">
-          <div
-            class="absolute inset-0 m-auto w-56 h-56 sm:w-64 sm:h-64 rounded-full border border-skyAccent/30 animate-radarPing pointer-events-none">
-          </div>
-          <div
-            class="absolute -inset-3 bg-gradient-to-tr from-skyAccent/20 via-transparent to-mint/20 rounded-[36px] blur-2xl pointer-events-none">
-          </div>
-
-          <div
-            class="relative z-10 rounded-[32px] p-2 bg-gradient-to-b from-strokeBright to-surface border border-strokeBright/80 shadow-[0_30px_70px_rgba(0,0,0,0.85)] animate-floatSlow">
-            <img src="images/1.png" alt="FocusGuard Shield Dashboard"
-              class="w-full rounded-[24px] border border-stroke" />
-
-            <div
-              class="mt-2 sm:mt-0 sm:absolute sm:-bottom-4 sm:left-1/2 sm:-translate-x-1/2 sm:w-[94%] bg-surface/95 border border-strokeBright backdrop-blur-xl px-3 py-2 rounded-2xl shadow-2xl flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2 min-w-0">
-                <img src="images/icon.png" alt="Shield" class="w-7 h-7 rounded-lg shrink-0" />
-                <div class="min-w-0">
-                  <div data-i18n="mockup_status_title" class="text-xs font-extrabold text-ink truncate">Shields Active
-                  </div>
-                  <div data-i18n="mockup_status_sub" class="text-[10px] font-semibold text-mint truncate">Shorts · Reels
-                    · Adult DNS</div>
-                </div>
-              </div>
-              <div class="flex items-end gap-0.5 h-3.5 shrink-0">
-                <span class="w-1 h-full bg-mint rounded-full animate-waveBar"></span>
-                <span class="w-1 h-2.5 bg-skyAccent rounded-full animate-waveBar [animation-delay:0.2s]"></span>
-                <span class="w-1 h-3.5 bg-mint rounded-full animate-waveBar [animation-delay:0.4s]"></span>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Interactive Clinical & Neuroscience Studies Section -->
-  <section id="studies" class="py-12 sm:py-16 px-4 sm:px-6">
-    <div class="max-w-5xl mx-auto">
-      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-6 reveal">
+    </section>
+    <section id="engine" class="features" aria-label="Features">
+      <div class="wrap highlights">
         <div>
-          <span data-i18n="studies_kicker"
-            class="text-[11px] font-extrabold uppercase tracking-widest text-coral">Evidence & Impact</span>
-          <h2 data-i18n="studies_heading" class="text-xl sm:text-3xl font-extrabold tracking-tight mt-1">What Infinite
-            Feeds & Phone Overuse Do to You</h2>
+          <span class="badge-icon"><svg class="icon" aria-hidden="true">
+              <use href="#i-shield" />
+            </svg></span>
+          <h3>App &amp; web blocking</h3>
+          <p>Choose which apps to pause or block, and add sites to your DNS shield.</p>
         </div>
-        <span data-i18n="studies_hint" class="text-xs text-dim">Tap any card to read the full clinical study →</span>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 reveal">
-        <button type="button" data-study="dopamine"
-          class="study-trigger bento-card p-5 text-start group cursor-pointer relative overflow-hidden">
-          <div class="flex items-center justify-between mb-3.5">
-            <div
-              class="w-10 h-10 rounded-2xl bg-coral/15 border border-coral/30 text-coral flex items-center justify-center">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-              </svg>
-            </div>
-            <span data-i18n="study_1_tag"
-              class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-coral/10 text-coral border border-coral/20">Study
-              01</span>
-          </div>
-          <div data-i18n="study_1_stat" class="text-xl sm:text-2xl font-extrabold text-ink mb-1">15-Sec Loops</div>
-          <h3 data-i18n="study_1_title" class="text-sm font-bold text-ink mb-1.5">Dopamine & Reward Hijack</h3>
-          <p data-i18n="study_1_desc" class="text-xs text-dim mb-4">How variable-ratio short videos rewire neural
-            reward pathways.</p>
-          <span data-i18n="study_cta"
-            class="inline-flex items-center gap-1 text-xs font-bold text-coral group-hover:translate-x-1 transition-transform">
-            Read Clinical Findings →
-          </span>
-        </button>
-
-        <button type="button" data-study="attention"
-          class="study-trigger bento-card p-5 text-start group cursor-pointer relative overflow-hidden">
-          <div class="flex items-center justify-between mb-3.5">
-            <div
-              class="w-10 h-10 rounded-2xl bg-skyAccent/15 border border-skyAccent/30 text-skyAccent flex items-center justify-center">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M12 6v6l4 2" />
-              </svg>
-            </div>
-            <span data-i18n="study_2_tag"
-              class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-skyAccent/10 text-skyAccent border border-skyAccent/20">Study
-              02</span>
-          </div>
-          <div data-i18n="study_2_stat" class="text-xl sm:text-2xl font-extrabold text-ink mb-1">-40% Focus</div>
-          <h3 data-i18n="study_2_title" class="text-sm font-bold text-ink mb-1.5">Prefrontal Cortex & Memory</h3>
-          <p data-i18n="study_2_desc" class="text-xs text-dim mb-4">Rapid context-switching erodes working memory and
-            deep study stamina.</p>
-          <span data-i18n="study_cta"
-            class="inline-flex items-center gap-1 text-xs font-bold text-skyAccent group-hover:translate-x-1 transition-transform">
-            Read Clinical Findings →
-          </span>
-        </button>
-
-        <button type="button" data-study="mental"
-          class="study-trigger bento-card p-5 text-start group cursor-pointer relative overflow-hidden">
-          <div class="flex items-center justify-between mb-3.5">
-            <div
-              class="w-10 h-10 rounded-2xl bg-gold/15 border border-gold/30 text-gold flex items-center justify-center">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path
-                  d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-              </svg>
-            </div>
-            <span data-i18n="study_3_tag"
-              class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-gold/10 text-gold border border-gold/20">Study
-              03</span>
-          </div>
-          <div data-i18n="study_3_stat" class="text-xl sm:text-2xl font-extrabold text-ink mb-1">2× Anxiety</div>
-          <h3 data-i18n="study_3_title" class="text-sm font-bold text-ink mb-1.5">Youth Mental Health & Gaze</h3>
-          <p data-i18n="study_3_desc" class="text-xs text-dim mb-4">3+ hours of daily feeds doubles risk of anxiety,
-            low mood, and comparison.</p>
-          <span data-i18n="study_cta"
-            class="inline-flex items-center gap-1 text-xs font-bold text-gold group-hover:translate-x-1 transition-transform">
-            Read Clinical Findings →
-          </span>
-        </button>
-
-        <button type="button" data-study="physical"
-          class="study-trigger bento-card p-5 text-start group cursor-pointer relative overflow-hidden">
-          <div class="flex items-center justify-between mb-3.5">
-            <div
-              class="w-10 h-10 rounded-2xl bg-mint/15 border border-mint/30 text-mint flex items-center justify-center">
-              <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            </div>
-            <span data-i18n="study_4_tag"
-              class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-mint/10 text-mint border border-mint/20">Study
-              04</span>
-          </div>
-          <div data-i18n="study_4_stat" class="text-xl sm:text-2xl font-extrabold text-ink mb-1">Melatonin Drop</div>
-          <h3 data-i18n="study_4_title" class="text-sm font-bold text-ink mb-1.5">Sleep, Eyes & Posture Strain</h3>
-          <p data-i18n="study_4_desc" class="text-xs text-dim mb-4">Late-night scrolling suppresses REM sleep, strains
-            vision, and fatigues the body.</p>
-          <span data-i18n="study_cta"
-            class="inline-flex items-center gap-1 text-xs font-bold text-mint group-hover:translate-x-1 transition-transform">
-            Read Clinical Findings →
-          </span>
-        </button>
-      </div>
-
-      <!-- Contextual Quran & Hadith Wisdom Pair 1 -->
-      <div class="mt-6 grid grid-cols-1 md:grid-cols-2 gap-3.5 reveal">
-        <div
-          class="bg-gradient-to-br from-card to-surface border border-stroke border-s-4 border-s-gold rounded-2xl p-4 sm:p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-            <span data-i18n="q1_tag" class="text-[10px] font-extrabold uppercase tracking-widest text-gold">Blessing of
-              Time & Health</span>
-            <span data-i18n="q1_ref"
-              class="text-[10px] font-semibold text-dim bg-void/60 px-2 py-0.5 rounded-full border border-stroke">Sahih
-              al-Bukhari 6412</span>
-          </div>
-          <p dir="rtl" class="font-quran text-xl sm:text-2xl leading-[2.1] text-slate-100 text-right mb-2.5">
-            نِعْمَتَانِ مَغْبُونٌ فِيهِمَا كَثِيرٌ مِنَ النَّاسِ الصِّحَّةُ وَالْفَرَاغُ
-          </p>
-          <p data-i18n="q1_trans" class="text-xs sm:text-sm font-semibold text-ink leading-relaxed">“Two blessings many
-            people lose out on: good health and free time.”</p>
+        <div>
+          <span class="badge-icon"><svg class="icon" aria-hidden="true">
+              <use href="#i-leaf" />
+            </svg></span>
+          <h3>Shorts &amp; Reels filter</h3>
+          <p>Leave short videos on YouTube, Instagram and Facebook while keeping the apps.</p>
         </div>
-
-        <div
-          class="bg-gradient-to-br from-card to-surface border border-stroke border-s-4 border-s-mint rounded-2xl p-4 sm:p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-            <span data-i18n="q2_tag" class="text-[10px] font-extrabold uppercase tracking-widest text-mint">Guarding
-              Sight & Sincerity</span>
-            <span data-i18n="q2_ref"
-              class="text-[10px] font-semibold text-dim bg-void/60 px-2 py-0.5 rounded-full border border-stroke">Surah
-              An-Nur (24:30)</span>
-          </div>
-          <p dir="rtl" class="font-quran text-xl sm:text-2xl leading-[2.1] text-slate-100 text-right mb-2.5">
-            قُل لِّلْمُؤْمِنِينَ يَغُضُّوا مِنْ أَبْصَارِهِمْ وَيَحْفَظُوا فُرُوجَهُمْ ۚ ذَٰلِكَ أَزْكَىٰ لَهُمْ
-          </p>
-          <p data-i18n="q2_trans" class="text-xs sm:text-sm font-semibold text-ink leading-relaxed">“Tell the believing
-            men to lower their gaze and guard their modesty. That is purer for them.”</p>
+        <div>
+          <span class="badge-icon"><svg class="icon" aria-hidden="true">
+              <use href="#i-clock" />
+            </svg></span>
+          <h3>Study Mode</h3>
+          <p>Start a focus session, set break intervals or plan recurring study hours.</p>
+        </div>
+        <div>
+          <span class="badge-icon"><svg class="icon" aria-hidden="true">
+              <use href="#i-bars" />
+            </svg></span>
+          <h3>Daily insights</h3>
+          <p>Compare screen time with focused minutes and see which habits are changing.</p>
         </div>
       </div>
-    </div>
-  </section>
-
-  <!-- Bento Architecture: Core Protection Engine -->
-  <section id="engine" class="py-12 sm:py-16 px-4 sm:px-6">
-    <div class="max-w-5xl mx-auto">
-      <div class="mb-6 reveal">
-        <span data-i18n="engine_kicker"
-          class="text-[11px] font-extrabold uppercase tracking-widest text-skyAccent">Zero-Bloat Architecture</span>
-        <h2 data-i18n="engine_heading" class="text-xl sm:text-3xl font-extrabold tracking-tight mt-1">Six Precision
-          Shields. Zero Compromise.</h2>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-6 gap-3.5 sm:gap-4 reveal">
-        <div class="bento-card md:col-span-4 p-5 sm:p-6 flex flex-col justify-between">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
-            <div>
-              <span data-i18n="feat_1_tag"
-                class="text-[10px] font-extrabold uppercase tracking-widest text-skyAccent">Surgical Feed Blocker</span>
-              <h3 data-i18n="feat_1_title" class="text-base sm:text-xl font-extrabold mt-1">Kill Shorts & Reels — Keep
-                Lectures & DMs</h3>
-              <p data-i18n="feat_1_desc" class="text-xs sm:text-sm text-dim mt-1">Exits YouTube Shorts & Instagram Reels
-                instantly without breaking search, subscriptions, or chats.</p>
-            </div>
-            <div
-              class="shrink-0 bg-surface border border-stroke rounded-2xl p-3 flex items-center justify-center gap-3 self-start sm:self-center">
-              <div class="text-center">
-                <div
-                  class="w-9 h-9 rounded-xl bg-coral/15 border border-coral/40 text-coral flex items-center justify-center mx-auto font-extrabold text-xs">
-                  ✕</div>
-                <span data-i18n="feat_1_bad" class="text-[10px] text-coral font-bold mt-1 block">Shorts</span>
-              </div>
-              <div class="h-8 w-px bg-stroke"></div>
-              <div class="text-center">
-                <div
-                  class="w-9 h-9 rounded-xl bg-mint/15 border border-mint/40 text-mint flex items-center justify-center mx-auto font-extrabold text-xs">
-                  ✓</div>
-                <span data-i18n="feat_1_good" class="text-[10px] text-mint font-bold mt-1 block">Videos</span>
-              </div>
-            </div>
-          </div>
-          <div class="flex flex-wrap gap-1.5 text-[11px] font-semibold text-dim">
-            <span data-i18n="feat_1_chip1" class="px-2.5 py-1 rounded-lg bg-surface border border-stroke">YouTube
-              Shorts</span>
-            <span data-i18n="feat_1_chip2" class="px-2.5 py-1 rounded-lg bg-surface border border-stroke">Instagram
-              Reels</span>
-            <span data-i18n="feat_1_chip3" class="px-2.5 py-1 rounded-lg bg-surface border border-stroke">Instant
-              Auto-Exit</span>
-          </div>
-        </div>
-
-        <div class="bento-card md:col-span-2 p-5 sm:p-6 flex flex-col justify-between">
+    </section>
+    <section id="screens" class="section catalog" aria-labelledby="screens-title">
+      <div class="wrap">
+        <div class="section-head">
           <div>
-            <span data-i18n="feat_2_tag" class="text-[10px] font-extrabold uppercase tracking-widest text-mint">Local
-              Loopback VPN</span>
-            <h3 data-i18n="feat_2_title" class="text-base sm:text-lg font-extrabold mt-1">130k+ Domain Firewall</h3>
-            <p data-i18n="feat_2_desc" class="text-xs text-dim mt-1.5">Blocks adult domains, mirrors, and wildcards
-              inside device RAM across all browsers & Incognito.</p>
+            <p class="overline">Screenshots</p>
+            <h2 id="screens-title">Inside <em>FocusGuard</em></h2>
           </div>
-          <div class="mt-4 pt-3 border-t border-stroke flex items-center justify-between text-xs font-bold text-mint">
-            <span data-i18n="feat_2_foot1">Zero Cloud Servers</span>
-            <span data-i18n="feat_2_foot2">100% Private</span>
-          </div>
-        </div>
-
-        <div class="bento-card md:col-span-2 p-5 sm:p-6">
-          <span data-i18n="feat_3_tag" class="text-[10px] font-extrabold uppercase tracking-widest text-gold">Mindful
-            Friction</span>
-          <h3 data-i18n="feat_3_title" class="text-base sm:text-lg font-extrabold mt-1">3-Mode App Control</h3>
-          <p data-i18n="feat_3_desc" class="text-xs text-dim mt-1.5 mb-4">Set any app to Open, 15s Pause (breathing
-            prompt), or Block.</p>
-          <div class="grid grid-cols-3 gap-1.5 text-center text-[10px] font-extrabold">
-            <span data-i18n="feat_3_m1" class="py-1.5 rounded-lg bg-mint/10 text-mint border border-mint/25">OPEN</span>
-            <span data-i18n="feat_3_m2" class="py-1.5 rounded-lg bg-gold/10 text-gold border border-gold/25">15s
-              PAUSE</span>
-            <span data-i18n="feat_3_m3"
-              class="py-1.5 rounded-lg bg-coral/10 text-coral border border-coral/25">BLOCK</span>
+          <div class="controls" aria-label="Gallery controls">
+            <button type="button" class="circle" data-scroll="-1" aria-label="Previous screenshots"
+              aria-controls="screens-list" disabled><svg class="icon" aria-hidden="true">
+                <use href="#i-prev" />
+              </svg></button>
+            <button type="button" class="circle" data-scroll="1" aria-label="Next screenshots"
+              aria-controls="screens-list"><svg class="icon" aria-hidden="true">
+                <use href="#i-next" />
+              </svg></button>
           </div>
         </div>
-
-        <div class="bento-card md:col-span-2 p-5 sm:p-6">
-          <span data-i18n="feat_4_tag" class="text-[10px] font-extrabold uppercase tracking-widest text-skyAccent">Study
-            OS</span>
-          <h3 data-i18n="feat_4_title" class="text-base sm:text-lg font-extrabold mt-1">Pomodoro & Auto-Lock</h3>
-          <p data-i18n="feat_4_desc" class="text-xs text-dim mt-1.5 mb-4">Run 25m / 50m / 90m focus blocks or daily
-            scheduled lock windows.</p>
-          <div class="flex items-center gap-1.5 text-[11px] font-extrabold text-ink ltr-keep">
-            <span class="px-2.5 py-1 rounded-lg bg-surface border border-stroke">25m</span>
-            <span class="px-2.5 py-1 rounded-lg bg-skyAccent/15 border border-skyAccent/40 text-skyAccent">50m</span>
-            <span class="px-2.5 py-1 rounded-lg bg-surface border border-stroke">90m</span>
-          </div>
-        </div>
-
-        <div class="bento-card md:col-span-2 p-5 sm:p-6">
-          <span data-i18n="feat_5_tag"
-            class="text-[10px] font-extrabold uppercase tracking-widest text-coral">Anti-Impulse Armor</span>
-          <h3 data-i18n="feat_5_title" class="text-base sm:text-lg font-extrabold mt-1">Strict Lock & Clock Guard</h3>
-          <p data-i18n="feat_5_desc" class="text-xs text-dim mt-1.5 mb-4">Anchored to Android's monotonic uptime
-            clock—changing system time cannot bypass locks.</p>
-          <div data-i18n="feat_5_badge"
-            class="inline-flex items-center gap-1.5 text-[11px] font-bold text-coral bg-coral/10 border border-coral/25 px-2.5 py-1 rounded-lg">
-            15m → 7d Cooldowns
-          </div>
-        </div>
-      </div>
-
-      <!-- Contextual Quran & Hadith Wisdom Pair 2 -->
-      <div class="mt-6 grid grid-cols-1 md:grid-cols-2 gap-3.5 reveal">
-        <div
-          class="bg-gradient-to-br from-card to-surface border border-stroke border-s-4 border-s-skyAccent rounded-2xl p-4 sm:p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-            <span data-i18n="q3_tag"
-              class="text-[10px] font-extrabold uppercase tracking-widest text-skyAccent">Accountability of Sight &
-              Heart</span>
-            <span data-i18n="q3_ref"
-              class="text-[10px] font-semibold text-dim bg-void/60 px-2 py-0.5 rounded-full border border-stroke">Surah
-              Al-Isra (17:36)</span>
-          </div>
-          <p dir="rtl" class="font-quran text-xl sm:text-2xl leading-[2.1] text-slate-100 text-right mb-2.5">
-            إِنَّ السَّمْعَ وَالْبَصَرَ وَالْفُؤَادَ كُلُّ أُولَٰئِكَ كَانَ عَنْهُ مَسْئُولًا
-          </p>
-          <p data-i18n="q3_trans" class="text-xs sm:text-sm font-semibold text-ink leading-relaxed">“Indeed, the
-            hearing, the sight, and the heart — about all of those one will be questioned.”</p>
-        </div>
-
-        <div
-          class="bg-gradient-to-br from-card to-surface border border-stroke border-s-4 border-s-coral rounded-2xl p-4 sm:p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-            <span data-i18n="q4_tag" class="text-[10px] font-extrabold uppercase tracking-widest text-coral">Leaving
-              Futile Distractions</span>
-            <span data-i18n="q4_ref"
-              class="text-[10px] font-semibold text-dim bg-void/60 px-2 py-0.5 rounded-full border border-stroke">Jami'
-              at-Tirmidhi 2317</span>
-          </div>
-          <p dir="rtl" class="font-quran text-xl sm:text-2xl leading-[2.1] text-slate-100 text-right mb-2.5">
-            مِنْ حُسْنِ إِسْلَامِ الْمَرْءِ تَرْكُهُ مَا لَا يَعْنِيهِ
-          </p>
-          <p data-i18n="q4_trans" class="text-xs sm:text-sm font-semibold text-ink leading-relaxed">“Part of the
-            perfection of one's Islam is leaving alone that which does not concern him.”</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- App Screens Showcase -->
-  <section id="screens" class="py-12 sm:py-16 px-4 sm:px-6">
-    <div class="max-w-5xl mx-auto">
-      <div class="mb-6 reveal">
-        <span data-i18n="screens_kicker" class="text-[11px] font-extrabold uppercase tracking-widest text-mint">Native
-          Kotlin & Compose</span>
-        <h2 data-i18n="screens_heading" class="text-xl sm:text-3xl font-extrabold tracking-tight mt-1">Dark-Mode
-          Interface Designed for Clarity</h2>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 reveal">
-        <div class="bento-card p-3.5 text-center max-w-[300px] sm:max-w-none mx-auto w-full">
-          <img src="images/1.png" alt="Command Dashboard" loading="lazy"
-            class="w-full rounded-2xl border border-stroke mb-3" />
-          <h4 data-i18n="scr_1_title" class="text-sm font-extrabold">Command Dashboard | Apps & Shorts Filter</h4>
-          <p data-i18n="scr_1_desc" class="text-xs text-dim mt-0.5">Live shield health & lock timers | Per-app Open,
-            Pause, or Block rules</p>
-        </div>
-        <div class="bento-card p-3.5 text-center max-w-[300px] sm:max-w-none mx-auto w-full">
-          <img src="images/2.png" alt="Apps & Shorts Control" loading="lazy"
-            class="w-full rounded-2xl border border-stroke mb-3" />
-          <h4 data-i18n="scr_2_title" class="text-sm font-extrabold">Websites Block</h4>
-          <p data-i18n="scr_2_desc" class="text-xs text-dim mt-0.5">Blocks more than 1 lakhs harmful websites</p>
-        </div>
-        <div class="bento-card p-3.5 text-center max-w-[300px] sm:max-w-none mx-auto w-full">
-          <img src="images/3.png" alt="Study OS & Strict Lock" loading="lazy"
-            class="w-full rounded-2xl border border-stroke mb-3" />
-          <h4 data-i18n="scr_3_title" class="text-sm font-extrabold">Study OS</h4>
-          <p data-i18n="scr_3_desc" class="text-xs text-dim mt-0.5">Block only while studying | Daily Auto Block</p>
-        </div>
-        <div class="bento-card p-3.5 text-center max-w-[300px] sm:max-w-none mx-auto w-full">
-          <img src="images/4.png" alt="Study OS & Strict Lock" loading="lazy"
-            class="w-full rounded-2xl border border-stroke mb-3" />
-          <h4 data-i18n="scr_4_title" class="text-sm font-extrabold">Armor & Settings</h4>
-          <p data-i18n="scr_3_desc" class="text-xs text-dim mt-0.5">Pomodoro & tamper-proof cooldowns</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Visual 4-Step First-Time Setup -->
-  <section id="setup" class="py-12 sm:py-16 px-4 sm:px-6">
-    <div class="max-w-5xl mx-auto">
-      <div class="mb-6 reveal">
-        <span data-i18n="setup_kicker"
-          class="text-[11px] font-extrabold uppercase tracking-widest text-skyAccent">3-Minute Onboarding</span>
-        <h2 data-i18n="setup_heading" class="text-xl sm:text-3xl font-extrabold tracking-tight mt-1">First-Time Setup
-          Guide</h2>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 reveal">
-        <div class="bento-card p-4 flex flex-col justify-between">
-          <div>
-            <div class="h-24 rounded-2xl bg-surface border border-stroke mb-3.5 flex items-center justify-center px-2">
-              <svg class="w-full max-w-[190px] h-[72px]" viewBox="0 0 190 72" fill="none">
-                <rect x="15" y="10" width="160" height="52" rx="12" fill="#0F1521" stroke="#334155"
-                  stroke-width="1.5" />
-                <rect x="28" y="21" width="30" height="30" rx="8" fill="#141D2D" stroke="#38BDF8" stroke-width="1.5" />
-                <path d="M43 29v12m0 0l-4-4m4 4l4-4" stroke="#38BDF8" stroke-width="2" stroke-linecap="round"
-                  stroke-linejoin="round" />
-                <text x="68" y="34" fill="#F8FAFC" font-family="sans-serif" font-size="10.5"
-                  font-weight="700">FocusGuard.apk</text>
-                <rect x="68" y="40" width="64" height="14" rx="7" fill="#34D399" fill-opacity="0.18" />
-                <text x="100" y="50" text-anchor="middle" fill="#34D399" font-family="sans-serif" font-size="8"
-                  font-weight="800">INSTALL APK</text>
+        <ul class="reel" id="screens-list" aria-label="FocusGuard 2.0 screens" tabindex="0">
+          <li>
+            <a class="shot" style="--tint:#d3efe5" href="images/v2/focus.webp" aria-label="View Daily focus screenshot">
+              <span class="shot-label">Daily focus</span>
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-expand" />
               </svg>
-            </div>
-            <span data-i18n="step_1_tag" class="text-[10px] font-extrabold uppercase tracking-wider text-skyAccent">Step
-              01</span>
-            <h4 data-i18n="step_1_title" class="text-sm font-extrabold mt-0.5 mb-1">Install Signed APK</h4>
-            <p data-i18n="step_1_desc" class="text-xs text-dim">Download above and allow Install unknown apps when
-              prompted.</p>
-          </div>
-        </div>
-
-        <div class="bento-card p-4 flex flex-col justify-between">
-          <div>
-            <div class="h-24 rounded-2xl bg-surface border border-stroke mb-3.5 flex items-center justify-center px-2">
-              <svg class="w-full max-w-[190px] h-[72px]" viewBox="0 0 190 72" fill="none">
-                <rect x="10" y="10" width="76" height="52" rx="10" fill="#0F1521" stroke="#334155" stroke-width="1.5" />
-                <circle cx="74" cy="21" r="2" fill="#FBBF24" />
-                <circle cx="74" cy="26" r="2" fill="#FBBF24" />
-                <circle cx="74" cy="31" r="2" fill="#FBBF24" />
-                <rect x="16" y="40" width="64" height="15" rx="5" fill="#FBBF24" fill-opacity="0.16" />
-                <text x="48" y="50" text-anchor="middle" fill="#FBBF24" font-family="sans-serif" font-size="7"
-                  font-weight="800">⋮ Allow Restricted</text>
-                <path d="M90 36h10m0 0l-3.5-3.5M100 36l-3.5 3.5" stroke="#38BDF8" stroke-width="2"
-                  stroke-linecap="round" />
-                <rect x="104" y="10" width="76" height="52" rx="10" fill="#0F1521" stroke="#34D399"
-                  stroke-width="1.5" />
-                <text x="142" y="29" text-anchor="middle" fill="#F8FAFC" font-family="sans-serif" font-size="8"
-                  font-weight="700">Accessibility</text>
-                <rect x="124" y="37" width="36" height="16" rx="8" fill="#34D399" />
-                <circle cx="152" cy="45" r="5.5" fill="#04060A" />
+              <img src="images/v2/focus.webp" alt="FocusGuard home showing 85 minutes toward a 120-minute goal"
+                loading="lazy" width="900" height="1920">
+            </a>
+            <p class="shot-desc">Start a session in one tap and see how close you are to your daily goal.</p>
+          </li>
+          <li>
+            <a class="shot" style="--tint:#dfe8fb" href="images/v2/block.webp" aria-label="View App rules screenshot">
+              <span class="shot-label">App rules</span>
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-expand" />
               </svg>
-            </div>
-            <span data-i18n="step_2_tag" class="text-[10px] font-extrabold uppercase tracking-wider text-skyAccent">Step
-              02</span>
-            <h4 data-i18n="step_2_title" class="text-sm font-extrabold mt-0.5 mb-1">Enable Accessibility</h4>
-            <p data-i18n="step_2_desc" class="text-xs text-dim">Switch FocusGuard ON. On Android 13–16, tap App Info → ⋮
-              → Allow restricted settings first.</p>
-          </div>
-        </div>
-
-        <div class="bento-card p-4 flex flex-col justify-between">
-          <div>
-            <div class="h-24 rounded-2xl bg-surface border border-stroke mb-3.5 flex items-center justify-center px-2">
-              <svg class="w-full max-w-[190px] h-[72px]" viewBox="0 0 190 72" fill="none">
-                <rect x="15" y="12" width="160" height="48" rx="12" fill="#0F1521" stroke="#334155"
-                  stroke-width="1.5" />
-                <rect x="28" y="26" width="32" height="18" rx="4" stroke="#34D399" stroke-width="2" />
-                <rect x="32" y="30" width="24" height="10" rx="2" fill="#34D399" />
-                <rect x="61" y="32" width="3" height="6" rx="1" fill="#34D399" />
-                <text x="74" y="34" fill="#F8FAFC" font-family="sans-serif" font-size="9.5"
-                  font-weight="700">Unrestricted Battery</text>
-                <text x="74" y="46" fill="#34D399" font-family="sans-serif" font-size="8" font-weight="600">+ Autostart
-                  ON</text>
-              </svg>
-            </div>
-            <span data-i18n="step_3_tag" class="text-[10px] font-extrabold uppercase tracking-wider text-skyAccent">Step
-              03</span>
-            <h4 data-i18n="step_3_title" class="text-sm font-extrabold mt-0.5 mb-1">Unrestricted Battery</h4>
-            <p data-i18n="step_3_desc" class="text-xs text-dim">Set Battery → Unrestricted (and Autostart on Xiaomi,
-              POCO, Realme, Vivo, Oppo).</p>
-          </div>
-        </div>
-
-        <div class="bento-card p-4 flex flex-col justify-between">
-          <div>
-            <div class="h-24 rounded-2xl bg-surface border border-stroke mb-3.5 flex items-center justify-center px-2">
-              <svg class="w-full max-w-[190px] h-[72px]" viewBox="0 0 190 72" fill="none">
-                <rect x="15" y="12" width="160" height="48" rx="12" fill="#0F1521" stroke="#38BDF8"
-                  stroke-width="1.5" />
-                <path d="M44 21l12 5v9c0 8-5 14-12 17-7-3-12-9-12-17v-9l12-5z" fill="#38BDF8" fill-opacity="0.2"
-                  stroke="#38BDF8" stroke-width="2" />
-                <path d="M40 36l3 3 6-6" stroke="#34D399" stroke-width="2" stroke-linecap="round"
-                  stroke-linejoin="round" />
-                <text x="68" y="34" fill="#F8FAFC" font-family="sans-serif" font-size="9.5" font-weight="700">Local DNS
-                  Guard</text>
-                <text x="68" y="46" fill="#38BDF8" font-family="sans-serif" font-size="8" font-weight="600">130k+
-                  Domains ON</text>
-              </svg>
-            </div>
-            <span data-i18n="step_4_tag" class="text-[10px] font-extrabold uppercase tracking-wider text-skyAccent">Step
-              04</span>
-            <h4 data-i18n="step_4_title" class="text-sm font-extrabold mt-0.5 mb-1">Activate Web Shield</h4>
-            <p data-i18n="step_4_desc" class="text-xs text-dim">Toggle Block Adult Contents ON in the Web tab (disable
-              Chrome Secure DNS for full filtering).</p>
-          </div>
-        </div>
-      </div>
-
-      <!-- Contextual Quran & Hadith Wisdom Pair 3 -->
-      <div class="mt-6 grid grid-cols-1 md:grid-cols-2 gap-3.5 reveal">
-        <div
-          class="bg-gradient-to-br from-card to-surface border border-stroke border-s-4 border-s-gold rounded-2xl p-4 sm:p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-            <span data-i18n="q5_tag" class="text-[10px] font-extrabold uppercase tracking-widest text-gold">Preparing
-              for Tomorrow</span>
-            <span data-i18n="q5_ref"
-              class="text-[10px] font-semibold text-dim bg-void/60 px-2 py-0.5 rounded-full border border-stroke">Surah
-              Al-Hashr (59:18)</span>
-          </div>
-          <p dir="rtl" class="font-quran text-xl sm:text-2xl leading-[2.1] text-slate-100 text-right mb-2.5">
-            يَا أَيُّهَا الَّذِينَ آمَنُوا اتَّقُوا اللَّهَ وَلْتَنظُرْ نَفْسٌ مَّا قَدَّمَتْ لِغَدٍ
-          </p>
-          <p data-i18n="q5_trans" class="text-xs sm:text-sm font-semibold text-ink leading-relaxed">“O you who believe,
-            be mindful of Allah, and let every soul look to what it has sent forth for tomorrow.”</p>
-        </div>
-
-        <div
-          class="bg-gradient-to-br from-card to-surface border border-stroke border-s-4 border-s-mint rounded-2xl p-4 sm:p-5">
-          <div class="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-            <span data-i18n="q6_tag" class="text-[10px] font-extrabold uppercase tracking-widest text-mint">Seizing
-              Youth & Free Time</span>
-            <span data-i18n="q6_ref"
-              class="text-[10px] font-semibold text-dim bg-void/60 px-2 py-0.5 rounded-full border border-stroke">Al-Mustadrak
-              7846</span>
-          </div>
-          <p dir="rtl" class="font-quran text-xl sm:text-2xl leading-[2.1] text-slate-100 text-right mb-2.5">
-            اغْتَنِمْ خَمْسًا قَبْلَ خَمْسٍ: شَبَابَكَ قَبْلَ هَرَمِكَ، وَفَرَاغَكَ قَبْلَ شُغْلِكَ
-          </p>
-          <p data-i18n="q6_trans" class="text-xs sm:text-sm font-semibold text-ink leading-relaxed">“Take advantage of
-            five before five: your youth before your old age, and your free time before your preoccupation.”</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Complete Section: Educational Committee of Naseerpur (ECN) -->
-  <section id="ecn" class="py-12 sm:py-16 px-4 sm:px-6">
-    <div class="max-w-5xl mx-auto reveal">
-      <div
-        class="rounded-3xl bg-gradient-to-br from-card via-surface to-card border border-strokeBright/80 p-5 sm:p-8 lg:p-10 shadow-[0_25px_60px_rgba(0,0,0,0.65)] relative overflow-hidden">
-        <div class="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-skyAccent/10 blur-3xl">
-        </div>
-        <div class="pointer-events-none absolute -bottom-24 -left-24 w-72 h-72 rounded-full bg-mint/10 blur-3xl">
-        </div>
-
-        <div class="relative z-10">
-          <!-- Header -->
-          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-stroke">
-            <div>
-              <div data-i18n="ecn_badge"
-                class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-skyAccent/10 border border-skyAccent/25 text-skyAccent text-[10px] font-extrabold uppercase tracking-widest mb-2.5">
-                Official Community Initiative · Naseerpur
-              </div>
-              <h2 data-i18n="ecn_title" class="text-xl sm:text-3xl font-extrabold tracking-tight text-ink">
-                Educational Committee of Naseerpur (ECN)
-              </h2>
-              <p data-i18n="ecn_desc" class="text-xs sm:text-sm text-dim mt-1.5 max-w-2xl leading-relaxed">
-                FocusGuard is conceptualized, engineered, and maintained as a free public-benefit digital wellness tool
-                by the Educational Committee of Naseerpur (ECN)—a grassroots educational and youth-empowerment committee
-                dedicated to academic excellence, moral integrity, and purposeful use of technology.
-              </p>
-            </div>
-
-            <div class="shrink-0 flex justify-center items-center flex-wrap gap-2">
-              <a href="https://youtube.com/@ECNaseerpur" target="_blank" rel="noopener"
-                class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-coral/15 border border-coral/35 text-coral hover:bg-coral/25 text-xs font-extrabold transition-colors">
-                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="currentColor">
-                  <path
-                    d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
-                </svg>
-                <span data-i18n="ecn_yt">ECN YouTube Channel</span>
-              </a>
-            </div>
-          </div>
-
-          <!-- 3 Mission Pillars -->
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 my-6">
-            <div class="bg-surface/90 border border-stroke rounded-2xl p-4 sm:p-5">
-              <div data-i18n="ecn_p1_tag" class="text-xs font-extrabold uppercase tracking-wider text-skyAccent mb-1.5">
-                01 · Student Guidance
-              </div>
-              <h3 data-i18n="ecn_p1_title" class="text-sm sm:text-base font-extrabold text-ink mb-1.5">Academic & Career
-                Mentorship</h3>
-              <p data-i18n="ecn_p1_desc" class="text-xs text-dim leading-relaxed">
-                Organizing local study circles, career counseling, scholarship guidance, and competitive exam awareness
-                for students in Naseerpur and neighboring communities.
-              </p>
-            </div>
-
-            <div class="bg-surface/90 border border-stroke rounded-2xl p-4 sm:p-5">
-              <div data-i18n="ecn_p2_tag" class="text-xs font-extrabold uppercase tracking-wider text-mint mb-1.5">02 ·
-                Digital Hygiene</div>
-              <h3 data-i18n="ecn_p2_title" class="text-sm sm:text-base font-extrabold text-ink mb-1.5">Protecting Youth
-                Attention</h3>
-              <p data-i18n="ecn_p2_desc" class="text-xs text-dim leading-relaxed">
-                Recognizing how short-form algorithms and explicit content erode student focus and character, ECN
-                commissioned FocusGuard as a zero-cost, privacy-first shield for youth.
-              </p>
-            </div>
-
-            <div class="bg-surface/90 border border-stroke rounded-2xl p-4 sm:p-5">
-              <div data-i18n="ecn_p3_tag" class="text-xs font-extrabold uppercase tracking-wider text-gold mb-1.5">03 ·
-                Ethical Technology</div>
-              <h3 data-i18n="ecn_p3_title" class="text-sm sm:text-base font-extrabold text-ink mb-1.5">No Ads, No Data
-                Harvesting</h3>
-              <p data-i18n="ecn_p3_desc" class="text-xs text-dim leading-relaxed">
-                Built on the principle of Sadaqah Jariyah (ongoing beneficial knowledge and public utility)—100%
-                open-source under the MIT License with zero commercial paywalls.
-              </p>
-            </div>
-          </div>
-
-          <!-- Quranic Anchor for ECN's Educational Mission
-          <div
-            class="bg-void/60 border border-stroke rounded-2xl p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div class="md:max-w-xl">
-              <span data-i18n="q7_tag" class="text-[10px] font-extrabold uppercase tracking-widest text-mint">Surah
-                Al-Mujadila (58:11) ·
-                Foundation of ECN</span>
-              <p data-i18n="q7_trans" class="text-xs sm:text-sm font-semibold text-ink mt-1 leading-relaxed">
-                “Allah will raise those who have believed among you and those who were given knowledge, by degrees.”
-              </p>
-            </div>
-            <p dir="rtl" class="font-quran text-xl sm:text-2xl leading-[2] text-slate-100 text-right shrink-0">
-              يَرْفَعِ اللَّهُ الَّذِينَ آمَنُوا مِنكُمْ وَالَّذِينَ أُوتُوا الْعِلْمَ دَرَجَاتٍ
+              <img src="images/v2/block.webp" alt="Block screen showing the short video filter and Gallery set to Pause"
+                loading="lazy" width="900" height="1920">
+            </a>
+            <p class="shot-desc">Choose Open, Pause or Block for each app. Pinned rules keep your choices easy to find.
             </p>
-          </div> -->
+          </li>
+          <li>
+            <a class="shot" style="--tint:#fae8d9" href="images/v2/study.webp" aria-label="View Study timer screenshot">
+              <span class="shot-label">Study timer</span>
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-expand" />
+              </svg>
+              <img src="images/v2/study.webp" alt="Study Mode with a 25-minute focus timer and a five-minute break"
+                loading="lazy" width="900" height="1920">
+            </a>
+            <p class="shot-desc">Pick 25, 50 or 90 minutes, or choose your own session length. Add a goal and a break.
+            </p>
+          </li>
+          <li>
+            <a class="shot" style="--tint:#e2ece0" href="images/v2/today.webp"
+              aria-label="View Daily insights screenshot">
+              <span class="shot-label">Daily insights</span>
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-expand" />
+              </svg>
+              <img src="images/v2/today.webp"
+                alt="Insights comparing 85 focused minutes with 2 hours and 4 minutes of screen time" loading="lazy"
+                width="900" height="1920">
+            </a>
+            <p class="shot-desc">See completed focus time, screen time, blocked attempts and video exits together.</p>
+          </li>
+          <li>
+            <a class="shot" style="--tint:#efe5f8" href="images/v2/schedule.webp"
+              aria-label="View Study schedules screenshot">
+              <span class="shot-label">Study schedules</span>
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-expand" />
+              </svg>
+              <img src="images/v2/schedule.webp" alt="Two weekday schedules for morning study and evening reading"
+                loading="lazy" width="900" height="1920">
+            </a>
+            <p class="shot-desc">Give mornings and evenings different rules. Choose the days and apps for each window.
+            </p>
+          </li>
+          <li>
+            <a class="shot" style="--tint:#f7edca" href="images/v2/pause.webp"
+              aria-label="View Mindful pause screenshot">
+              <span class="shot-label">Mindful pause</span>
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-expand" />
+              </svg>
+              <img src="images/v2/pause.webp" alt="Gallery behind a mindful pause countdown with a Go home action"
+                loading="lazy" width="900" height="1920">
+            </a>
+            <p class="shot-desc">Take a 15-second breath before deciding whether to leave or continue for five minutes.
+            </p>
+          </li>
+          <li>
+            <a class="shot" style="--tint:#d4ecee" href="images/v2/web.webp"
+              aria-label="View Web protection screenshot">
+              <span class="shot-label">Web protection</span>
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-expand" />
+              </svg>
+              <img src="images/v2/web.webp" alt="DNS shield controls and a field to add a custom domain" loading="lazy"
+                width="900" height="1920">
+            </a>
+            <p class="shot-desc">Use the local VPN to filter adult domains and add your own site rules.</p>
+          </li>
+          <li>
+            <a class="shot" style="--tint:#f6e3de" href="images/v2/blocked.webp"
+              aria-label="View Blocking screen screenshot">
+              <span class="shot-label">Blocking screen</span>
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-expand" />
+              </svg>
+              <img src="images/v2/blocked.webp"
+                alt="Music blocked by an app rule with options to go Home or enter Study Mode" loading="lazy"
+                width="900" height="1920">
+            </a>
+            <p class="shot-desc">A blocked app gives you a clear way back to Home or Study Mode.</p>
+          </li>
+          <li>
+            <a class="shot" style="--tint:#dfe8fb" href="images/v2/settings.webp"
+              aria-label="View Protection settings screenshot">
+              <span class="shot-label">Protection settings</span>
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-expand" />
+              </svg>
+              <img src="images/v2/settings.webp" alt="System health and Strict Lock cooldown controls" loading="lazy"
+                width="900" height="1920">
+            </a>
+            <p class="shot-desc">Check which permissions are active and choose how long to wait before Strict Lock ends.
+            </p>
+          </li>
+        </ul>
+        <div class="reel-track" aria-hidden="true"><span></span></div>
+      </div>
+    </section>
+    <section id="setup" class="setup section" aria-labelledby="setup-title">
+      <div class="wrap setup-grid">
+        <div>
+          <p class="overline">Quick setup</p>
+          <h2 id="setup-title">Your first <em>session</em></h2>
+          <ol class="steps">
+            <li>
+              <h3>Set your daily goal</h3>
+              <p>Choose a focus target and a greeting, or restore an encrypted backup from the welcome screen.</p>
+            </li>
+            <li>
+              <h3>Turn on app protection</h3>
+              <p>Allow Usage Access and Display over apps. For short videos and visible browser addresses, enable
+                Accessibility too.</p>
+            </li>
+            <li>
+              <h3>Choose what to block</h3>
+              <p>Open Block and set a rule for each distraction. Then go to Study Mode, pick a timer and start.</p>
+            </li>
+          </ol>
+          <a class="text-link" href="https://github.com/quasimkhan/FocusGuard/wiki">Read the setup guide <svg
+              class="icon" aria-hidden="true">
+              <use href="#i-up" />
+            </svg></a>
+        </div>
+        <div class="setup-art">
+          <img src="images/v2/setup.webp"
+            alt="Android app setup with separate Usage Access, display and battery controls" width="720" height="1440"
+            loading="lazy">
         </div>
       </div>
-    </div>
-  </section>
+    </section>
 
-  <!-- Centered, Low-Opacity Minimal Footer -->
-  <footer class="border-t border-stroke/60 py-10 sm:py-12 px-4 sm:px-6 mt-4">
-    <div
-      class="max-w-4xl mx-auto flex flex-col items-center justify-center text-center gap-3.5 opacity-65 hover:opacity-100 transition-opacity duration-300">
-      <div class="inline-flex items-center gap-2">
-        <img src="images/icon.png" alt="FocusGuard" class="w-5 h-5 rounded-md border border-strokeBright" />
-        <span class="text-xs font-extrabold tracking-tight text-ink ltr-keep">FocusGuard by ECN™</span>
-        <span class="text-[11px] font-bold text-skyAccent ltr-keep" id="footer-version">v1.5.2</span>
+    <section id="faq" class="section" aria-labelledby="faq-title">
+      <div class="wrap split">
+        <div>
+          <p class="overline">FAQ</p>
+          <h2 id="faq-title">Common <em>questions</em></h2>
+          <a class="text-link" href="https://github.com/quasimkhan/FocusGuard/issues">Get support <svg class="icon"
+              aria-hidden="true">
+              <use href="#i-up" />
+            </svg></a>
+        </div>
+        <div class="answers">
+          <details>
+            <summary>Is FocusGuard free?</summary>
+            <p>Yes. There are no ads or accounts. You can review the <a
+                href="https://github.com/quasimkhan/FocusGuard">source code on GitHub</a>. FocusGuard runs on Android 8
+              and newer.</p>
+          </details>
+          <details>
+            <summary>Can I keep YouTube and block only Shorts?</summary>
+            <p>Yes. Leave the app set to Open. In Block, turn on Exit Shorts &amp; Reels and connect Accessibility.
+              FocusGuard leaves recognized short-video feeds. Detection can change when apps update their layouts.</p>
+          </details>
+          <details>
+            <summary>What about banking, UPI and IRCTC?</summary>
+            <p>Some providers reject any enabled Accessibility service. In Settings, Banking and Travel Pause
+              disconnects the filter for 15 minutes. App rules can keep running with Usage Access and display
+              permission. Reconnect Accessibility manually afterward.</p>
+          </details>
+          <details>
+            <summary>How do I unlock my rules?</summary>
+            <p>In Settings, select Request unlock and wait for your Strict Lock cooldown. Locked focus sessions end with
+              the timer. Recover schedules can suspend study windows after 15 minutes and any remaining locks.</p>
+            <p>Optional uninstall protection uses Device Admin. You can deactivate it in Android’s Device admin apps
+              settings.</p>
+          </details>
+          <details>
+            <summary>What information leaves my phone?</summary>
+            <p>FocusGuard keeps your activity history in private app storage. Android can back up your data. The
+              optional DNS shield sends allowed domain lookups to DNS providers, and release checks contact GitHub. Read
+              the <a href="https://github.com/quasimkhan/FocusGuard/blob/main/PRIVACY.md">privacy policy</a> for
+              details.</p>
+          </details>
+          <details>
+            <summary>Can I restore my data after reinstalling?</summary>
+            <p>Before uninstalling, use Backup &amp; restore in Settings to choose a local Documents folder, set a
+              recovery passphrase and wait for a verified save. Keep the passphrase separately. After reinstalling,
+              choose Restore from Local Backup, select the file and confirm the preview.</p>
+          </details>
+          <details>
+            <summary>Why does protection sometimes stop?</summary>
+            <p>Check System health in Settings. Under Review access, check the battery setting and your phone’s
+              auto-start controls separately. Android can delay activity events, and some secure or split-screen windows
+              restrict overlays.</p>
+          </details>
+        </div>
       </div>
+    </section>
 
-      <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs font-medium text-dim">
-        <a href="https://github.com/quasimkhan/FocusGuard" target="_blank" rel="noopener" data-i18n="foot_repo"
-          class="hover:text-skyAccent transition-colors">GitHub Repo</a>
-        <a href="https://github.com/quasimkhan/FocusGuard/wiki" target="_blank" rel="noopener" data-i18n="foot_wiki"
-          class="hover:text-skyAccent transition-colors">Wiki</a>
-        <a href="https://github.com/quasimkhan/FocusGuard/blob/main/PRIVACY.md" target="_blank" rel="noopener"
-          data-i18n="foot_privacy" class="hover:text-skyAccent transition-colors">Privacy Policy</a>
-        <a href="https://github.com/quasimkhan/FocusGuard/issues" target="_blank" rel="noopener" data-i18n="foot_bug"
-          class="hover:text-skyAccent transition-colors">Report Bug</a>
-        <a href="mailto:quasimdotdev@gmail.com" data-i18n="foot_email"
-          class="hover:text-skyAccent transition-colors">Email</a>
+    <section id="download" class="wrap download" aria-labelledby="download-title">
+      <img class="download-mark" src="images/v2/mark.svg" alt="" width="66" height="66" loading="lazy">
+      <h2 id="download-title">Get FocusGuard</h2>
+      <p>Free for Android 8 and above. Screenshots show version 2.0. Published versions may differ.</p>
+      <a class="btn" href="https://github.com/quasimkhan/FocusGuard/releases/latest" data-install><svg class="icon"
+          aria-hidden="true">
+          <use href="#i-download" />
+        </svg> <span>Get the latest APK</span></a>
+      <div class="stores">
+        <a href="https://indusapp.store/9o4g51w8">Indus Appstore</a>
+        <a href="https://apkpure.com/p/com.focusguard.app">APKPure</a>
+        <a
+          href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/quasimkhan/FocusGuard">Obtainium</a>
       </div>
+    </section>
 
-      <p class="text-xs text-dim">
-        <span data-i18n="foot_credit">MIT License · An Initiative of Educational Committee of Naseerpur (ECN) ·
-          Engineered by</span>
-        <a href="https://linkedin.com/in/quasimkhan" target="_blank" rel="noopener" data-i18n="foot_author"
-          class="font-bold text-ink hover:text-skyAccent underline decoration-strokeBright underline-offset-4 transition-colors">
-          Quasim
-        </a>
-      </p>
+    <section id="ecn" class="section community" aria-labelledby="ecn-title">
+      <div class="wrap split">
+        <div>
+          <p class="overline">About ECN</p>
+          <h2 id="ecn-title">Made in <em>Naseerpur</em></h2>
+          <p>The Educational Committee of Naseerpur created FocusGuard to help students protect their study time. It’s a
+            free, open-source community project.</p>
+          <a href="https://youtube.com/@ECNaseerpur" class="text-link">Visit ECN on YouTube <svg class="icon"
+              aria-hidden="true">
+              <use href="#i-up" />
+            </svg></a>
+        </div>
+        <div class="answers">
+          <details id="studies">
+            <summary>Research on attention and screen habits</summary>
+            <p>Read the original studies on notifications and short videos. Neither study tested FocusGuard.</p>
+            <ul class="reading">
+              <li><a href="https://pubmed.ncbi.nlm.nih.gov/26121498/">The attentional cost of receiving a cell phone
+                  notification</a><br>Stothart and colleagues, 2015</li>
+              <li><a href="https://pubmed.ncbi.nlm.nih.gov/41231585/">Feeds, feelings, and focus</a><br>A review of
+                research on short-form video use, 2025</li>
+            </ul>
+          </details>
+          <details>
+            <summary>ECN reflections on time and attention</summary>
+            <blockquote>
+              <p lang="ar" dir="rtl">نِعْمَتَانِ مَغْبُونٌ فِيهِمَا كَثِيرٌ مِنَ النَّاسِ الصِّحَّةُ وَالْفَرَاغُ</p>
+              <p>“Two blessings many people lose out on: good health and free time.”</p>
+              <cite>Sahih al-Bukhari 6412</cite>
+            </blockquote>
+            <blockquote>
+              <p lang="ar" dir="rtl">قُل لِّلْمُؤْمِنِينَ يَغُضُّوا مِنْ أَبْصَارِهِمْ وَيَحْفَظُوا فُرُوجَهُمْ ۚ
+                ذَٰلِكَ أَزْكَىٰ لَهُمْ</p>
+              <p>“Tell the believing men to lower their gaze and guard their modesty. That is purer for them.”</p>
+              <cite>Surah An-Nur (24:30)</cite>
+            </blockquote>
+            <blockquote>
+              <p lang="ar" dir="rtl">إِنَّ السَّمْعَ وَالْبَصَرَ وَالْفُؤَادَ كُلُّ أُولَٰئِكَ كَانَ عَنْهُ مَسْئُولًا
+              </p>
+              <p>“Indeed, the hearing, the sight, and the heart — about all of those one will be questioned.”</p>
+              <cite>Surah Al-Isra (17:36)</cite>
+            </blockquote>
+            <blockquote>
+              <p lang="ar" dir="rtl">مِنْ حُسْنِ إِسْلَامِ الْمَرْءِ تَرْكُهُ مَا لَا يَعْنِيهِ</p>
+              <p>“Part of the perfection of one's Islam is leaving alone that which does not concern him.”</p>
+              <cite>Jami' at-Tirmidhi 2317</cite>
+            </blockquote>
+            <blockquote>
+              <p lang="ar" dir="rtl">يَا أَيُّهَا الَّذِينَ آمَنُوا اتَّقُوا اللَّهَ وَلْتَنظُرْ نَفْسٌ مَّا قَدَّمَتْ
+                لِغَدٍ</p>
+              <p>“O you who believe, be mindful of Allah, and let every soul look to what it has sent forth for
+                tomorrow.”</p>
+              <cite>Surah Al-Hashr (59:18)</cite>
+            </blockquote>
+            <blockquote>
+              <p lang="ar" dir="rtl">اغْتَنِمْ خَمْسًا قَبْلَ خَمْسٍ: شَبَابَكَ قَبْلَ هَرَمِكَ، وَفَرَاغَكَ قَبْلَ
+                شُغْلِكَ</p>
+              <p>“Take advantage of five before five: your youth before your old age, and your free time before your
+                preoccupation.”</p>
+              <cite>Al-Mustadrak 7846</cite>
+            </blockquote>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <a class="brand" href="#home" aria-label="FocusGuard home"><img src="images/v2/mark.svg" alt="" width="40"
+          height="40">FocusGuard</a>
+      <div class="links">
+        <a href="https://github.com/quasimkhan/FocusGuard/blob/main/PRIVACY.md">Privacy</a>
+        <a href="https://github.com/quasimkhan/FocusGuard">GitHub</a>
+        <a href="https://github.com/quasimkhan/FocusGuard/releases/latest">Releases</a>
+        <a href="mailto:quasimdotdev@gmail.com">Contact</a>
+      </div>
+      <a href="https://linkedin.com/in/quasimkhan">Developed by <strong>Quasim</strong></a>
     </div>
   </footer>
 
-  <!-- Interactive Clinical Study Modal (Mobile-Safe Scrollable Dialog) -->
-  <div id="study-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"
-    class="fixed inset-0 z-50 hidden overflow-y-auto bg-void/85 backdrop-blur-xl p-4 sm:p-6">
-    <div class="min-h-full flex items-center justify-center">
-      <div id="study-modal-panel"
-        class="w-full max-w-lg bg-card border border-strokeBright rounded-3xl p-5 sm:p-7 shadow-[0_25px_70px_rgba(0,0,0,0.92)] relative my-auto">
-        <button type="button" id="modal-close-btn" aria-label="Close modal"
-          class="absolute top-4 end-4 sm:top-5 sm:end-5 w-8 h-8 rounded-full bg-surface border border-stroke text-dim hover:text-ink flex items-center justify-center transition-colors cursor-pointer">
-          ✕
-        </button>
-
-        <div id="modal-badge"
-          class="inline-block text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-1 rounded-full mb-3 pe-8">
-        </div>
-        <h3 id="modal-title" class="text-lg sm:text-2xl font-extrabold text-ink leading-snug mb-2"></h3>
-        <div id="modal-stat" class="text-xs font-bold text-dim mb-4 pb-3.5 border-b border-stroke"></div>
-
-        <div id="modal-body" class="space-y-3 text-xs sm:text-sm text-dim leading-relaxed mb-5"></div>
-
-        <div class="bg-surface border border-stroke rounded-2xl p-3.5 mb-5">
-          <div data-i18n="modal_source_lbl" class="text-[10px] font-extrabold uppercase tracking-wider text-mint mb-1">
-            Peer-Reviewed Source</div>
-          <div id="modal-citation" class="text-xs text-ink font-medium leading-relaxed ltr-keep"></div>
-        </div>
-
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <a href="https://github.com/quasimkhan/FocusGuard/releases/latest" download
-            class="js-direct-apk inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-skyAccent text-void font-extrabold text-xs hover:brightness-110 transition-all text-center">
-            <span data-i18n="modal_cta">Block This Habit with FocusGuard</span>
-          </a>
-          <button type="button" id="modal-footer-close" data-i18n="modal_close"
-            class="px-4 py-2.5 rounded-xl bg-surface border border-stroke text-xs font-bold text-dim hover:text-ink transition-colors cursor-pointer">
-            Close
-          </button>
-        </div>
+  <dialog id="viewer" aria-labelledby="slide-title">
+    <div class="window tour-window">
+      <div class="dialog-head">
+        <span id="slide-index"></span>
+        <button class="circle" type="button" aria-label="Close tour" data-close autofocus><svg class="icon"
+            aria-hidden="true">
+            <use href="#i-close" />
+          </svg></button>
+      </div>
+      <div class="tour-main">
+        <button class="circle" type="button" data-step="-1" aria-label="Previous screen"><svg class="icon"
+            aria-hidden="true">
+            <use href="#i-prev" />
+          </svg></button>
+        <a id="slide-link" aria-label="Open original screenshot in a new tab" target="_blank" rel="noopener"><img
+            id="slide" width="900" height="1920" draggable="false" alt=""></a>
+        <button class="circle" type="button" data-step="1" aria-label="Next screen"><svg class="icon"
+            aria-hidden="true">
+            <use href="#i-next" />
+          </svg></button>
+      </div>
+      <div class="caption" aria-live="polite" aria-atomic="true">
+        <h3 id="slide-title"></h3>
+        <p id="slide-info"></p>
       </div>
     </div>
-  </div>
+  </dialog>
 
+  <dialog id="installer" aria-labelledby="install-title">
+    <div class="window">
+      <div class="dialog-head">
+        <img src="images/v2/mark.svg" width="48" height="48" alt="">
+        <button class="circle" type="button" aria-label="Close downloads" data-close autofocus><svg class="icon"
+            aria-hidden="true">
+            <use href="#i-close" />
+          </svg></button>
+      </div>
+      <h2 id="install-title">Get FocusGuard</h2>
+      <p id="release-note">For Android 8 and up. The tour shows 2.0. Check the release version before installing.</p>
+      <a class="release" href="https://github.com/quasimkhan/FocusGuard/releases/latest" data-apk>
+        <svg class="icon" aria-hidden="true">
+          <use href="#i-download" />
+        </svg> <span>View APK on GitHub</span> <svg class="icon" aria-hidden="true">
+          <use href="#i-up" />
+        </svg>
+      </a>
+      <p id="release-status" role="status">Latest public release</p>
+      <div class="other-stores">
+        <a href="https://indusapp.store/9o4g51w8">Indus Appstore <svg class="icon" aria-hidden="true">
+            <use href="#i-up" />
+          </svg></a>
+        <a href="https://apkpure.com/p/com.focusguard.app">APKPure <svg class="icon" aria-hidden="true">
+            <use href="#i-up" />
+          </svg></a>
+        <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/quasimkhan/FocusGuard">Add
+          to Obtainium <svg class="icon" aria-hidden="true">
+            <use href="#i-up" />
+          </svg></a>
+      </div>
+      <a href="#setup" class="text-link" data-close>First-time setup guide <svg class="icon" aria-hidden="true">
+          <use href="#i-next" />
+        </svg></a>
+    </div>
+  </dialog>
   <script>
-    let currentLang = "en";
-    let resolvedApkTag = null;
-    let resolvedApkInfo = null;
-    let activeStudyKey = null;
-
-    const I18N = {
-      en: {
-        page_title: "FocusGuard by ECN™ — Reclaim Your Attention, Gaze & Time",
-        nav_research: "Research",
-        nav_engine: "Engine",
-        nav_interface: "Interface",
-        nav_setup: "Setup",
-        nav_ecn: "About ECN",
-        nav_get_apk: "Get APK",
-        mob_research: "Clinical Research",
-        mob_engine: "Shield Engine",
-        mob_interface: "App Interface",
-        mob_setup: "Setup Guide",
-        mob_ecn: "About ECN™",
-        mob_wiki: "GitHub Wiki ↗",
-        hero_badge: "Free Forever · Zero Ads · 100% Offline",
-        hero_title_1: "Surgical Protection Against",
-        hero_title_2: "Digital Addiction.",
-        hero_desc: "Block YouTube Shorts, Instagram Reels, distracting apps, and 130,000+ adult domains—entirely on-device with zero servers, zero tracking, and zero battery drain.",
-        hero_apk_default: "Download Direct APK",
-        hero_apk_tag: (tag) => `Download Direct APK (${tag})`,
-        hero_indus: "Indus Appstore (PhonePe)",
-        hero_apkpure: "APKPure",
-        hero_obtainium: "Add to Obtainium for Auto-Updates",
-        rel_resolving: "Resolving verified release binary from GitHub...",
-        rel_ready: (name, mb) => `Direct APK ready: ${name} · ${mb} MB · Signed by ECN / Quasim`,
-        rel_tag_only: (tag) => `Latest release: ${tag}`,
-        rel_fallback: "Verified builds signed by ECN / Quasim · Free forever",
-        metric_1_val: "0 Bytes",
-        metric_1_lbl: "Data Tracked",
-        metric_2_val: "150k+",
-        metric_2_lbl: "Domains Blocked",
-        metric_3_val: "100%",
-        metric_3_lbl: "On-Device VPN",
-        mockup_status_title: "Shields Active",
-        mockup_status_sub: "Shorts · Reels · Adult DNS",
-        studies_kicker: "Evidence & Impact",
-        studies_heading: "What Infinite Feeds & Phone Overuse Do to You",
-        studies_hint: "Tap any card to read the full clinical study →",
-        study_1_tag: "Study 01",
-        study_1_stat: "15-Sec Loops",
-        study_1_title: "Dopamine & Reward Hijack",
-        study_1_desc: "How variable-ratio short videos rewire neural reward pathways.",
-        study_2_tag: "Study 02",
-        study_2_stat: "-40% Focus",
-        study_2_title: "Prefrontal Cortex & Memory",
-        study_2_desc: "Rapid context-switching erodes working memory and deep study stamina.",
-        study_3_tag: "Study 03",
-        study_3_stat: "2× Anxiety",
-        study_3_title: "Youth Mental Health & Gaze",
-        study_3_desc: "3+ hours of daily feeds doubles risk of anxiety, low mood, and comparison.",
-        study_4_tag: "Study 04",
-        study_4_stat: "Melatonin Drop",
-        study_4_title: "Sleep, Eyes & Posture Strain",
-        study_4_desc: "Late-night scrolling suppresses REM sleep, strains vision, and fatigues the body.",
-        study_cta: "Read Clinical Findings →",
-        q1_tag: "Blessing of Time & Health",
-        q1_ref: "Sahih al-Bukhari 6412",
-        q1_trans: "“Two blessings many people lose out on: good health and free time.”",
-        q2_tag: "Guarding Sight & Sincerity",
-        q2_ref: "Surah An-Nur (24:30)",
-        q2_trans: "“Tell the believing men to lower their gaze and guard their modesty. That is purer for them.”",
-        engine_kicker: "Zero-Bloat Architecture",
-        engine_heading: "Six Precision Shields. Zero Compromise.",
-        feat_1_tag: "Surgical Feed Blocker",
-        feat_1_title: "Kill Shorts & Reels — Keep Lectures & DMs",
-        feat_1_desc: "Exits YouTube Shorts & Instagram Reels instantly without breaking search, subscriptions, or chats.",
-        feat_1_bad: "Shorts",
-        feat_1_good: "Videos",
-        feat_1_chip1: "YouTube Shorts",
-        feat_1_chip2: "Instagram Reels",
-        feat_1_chip3: "Instant Auto-Exit",
-        feat_2_tag: "Local Loopback VPN",
-        feat_2_title: "130k+ Domain Firewall",
-        feat_2_desc: "Blocks adult domains, mirrors, and wildcards inside device RAM across all browsers & Incognito.",
-        feat_2_foot1: "Zero Cloud Servers",
-        feat_2_foot2: "100% Private",
-        feat_3_tag: "Mindful Friction",
-        feat_3_title: "3-Mode App Control",
-        feat_3_desc: "Set any app to Open, 15s Pause (breathing prompt), or Block.",
-        feat_3_m1: "OPEN",
-        feat_3_m2: "15s PAUSE",
-        feat_3_m3: "BLOCK",
-        feat_4_tag: "Study OS",
-        feat_4_title: "Pomodoro & Auto-Lock",
-        feat_4_desc: "Run 25m / 50m / 90m focus blocks or daily scheduled lock windows.",
-        feat_5_tag: "Anti-Impulse Armor",
-        feat_5_title: "Strict Lock & Clock Guard",
-        feat_5_desc: "Anchored to Android's monotonic uptime clock—changing system time cannot bypass locks.",
-        feat_5_badge: "15m → 7d Cooldowns",
-        q3_tag: "Accountability of Sight & Heart",
-        q3_ref: "Surah Al-Isra (17:36)",
-        q3_trans: "“Indeed, the hearing, the sight, and the heart — about all of those one will be questioned.”",
-        q4_tag: "Leaving Futile Distractions",
-        q4_ref: "Jami' at-Tirmidhi 2317",
-        q4_trans: "“Part of the perfection of one's Islam is leaving alone that which does not concern him.”",
-        screens_kicker: "Native Kotlin & Compose",
-        screens_heading: "Dark-Mode Interface Designed for Clarity",
-        scr_1_title: "Command Dashboard",
-        scr_1_desc: "Live shield health & lock timers",
-        scr_2_title: "Apps & Shorts Filter",
-        scr_2_desc: "Per-app Open, Pause, or Block rules",
-        scr_3_title: "Study OS & Armor",
-        scr_3_desc: "Pomodoro & tamper-proof cooldowns",
-        setup_kicker: "3-Minute Onboarding",
-        setup_heading: "First-Time Setup Guide",
-        step_1_tag: "Step 01",
-        step_1_title: "Install Signed APK",
-        step_1_desc: "Download above and allow Install unknown apps when prompted.",
-        step_2_tag: "Step 02",
-        step_2_title: "Enable Accessibility",
-        step_2_desc: "Switch FocusGuard ON. On Android 13–16, tap App Info → ⋮ → Allow restricted settings first.",
-        step_3_tag: "Step 03",
-        step_3_title: "Unrestricted Battery",
-        step_3_desc: "Set Battery → Unrestricted (and Autostart on Xiaomi, POCO, Realme, Vivo, Oppo).",
-        step_4_tag: "Step 04",
-        step_4_title: "Activate Web Shield",
-        step_4_desc: "Toggle Block Adult Contents ON in the Web tab (disable Chrome Secure DNS for full filtering).",
-        q5_tag: "Preparing for Tomorrow",
-        q5_ref: "Surah Al-Hashr (59:18)",
-        q5_trans: "“O you who believe, be mindful of Allah, and let every soul look to what it has sent forth for tomorrow.”",
-        q6_tag: "Seizing Youth & Free Time",
-        q6_ref: "Al-Mustadrak 7846",
-        q6_trans: "“Take advantage of five before five: your youth before your old age, and your free time before your preoccupation.”",
-        ecn_badge: "Official Community Initiative · Naseerpur",
-        ecn_title: "Educational Committee of Naseerpur (ECN)",
-        ecn_desc: "FocusGuard is conceptualized, engineered, and maintained as a free public-benefit digital wellness tool by the Educational Committee of Naseerpur (ECN)—a grassroots educational and youth-empowerment committee dedicated to academic excellence, moral integrity, and purposeful use of technology.",
-        ecn_yt: "ECN YouTube Channel",
-        ecn_p1_tag: "01 · Student Guidance",
-        ecn_p1_title: "Academic & Career Mentorship",
-        ecn_p1_desc: "Organizing local study circles, career counseling, scholarship guidance, and competitive exam awareness for students in Naseerpur and neighboring communities.",
-        ecn_p2_tag: "02 · Digital Hygiene",
-        ecn_p2_title: "Protecting Youth Attention",
-        ecn_p2_desc: "Recognizing how short-form algorithms and explicit content erode student focus and character, ECN commissioned FocusGuard as a zero-cost, privacy-first shield for every student.",
-        ecn_p3_tag: "03 · Ethical Technology",
-        ecn_p3_title: "No Ads, No Data Harvesting",
-        ecn_p3_desc: "Built on the principle of Sadaqah Jariyah (ongoing beneficial knowledge and public utility)—100% open-source under the MIT License with zero commercial paywalls.",
-        q7_tag: "Surah Al-Mujadila (58:11) · Foundation of ECN",
-        q7_trans: "“Allah will raise those who have believed among you and those who were given knowledge, by degrees.”",
-        foot_repo: "GitHub Repo",
-        foot_wiki: "Wiki",
-        foot_privacy: "Privacy Policy",
-        foot_bug: "Report Bug",
-        foot_email: "Email",
-        foot_credit: "MIT License · An Initiative of Educational Committee of Naseerpur (ECN) · Engineered by",
-        foot_author: "Quasim",
-        modal_source_lbl: "Peer-Reviewed Source",
-        modal_cta: "Block This Habit with FocusGuard",
-        modal_close: "Close"
-      },
-      ur: {
-        page_title: "فوکس گارڈ از ای سی این (ECN™) — اپنی توجہ، نگاہ اور وقت کی حفاظت کریں",
-        nav_research: "طبی تحقیق",
-        nav_engine: "تحفظاتی نظام",
-        nav_interface: "ایپ انٹرفیس",
-        nav_setup: "طریقۂ کار",
-        nav_ecn: "تعارفِ ای سی این",
-        nav_get_apk: "ڈاؤن لوڈ APK",
-        mob_research: "طبی و نفسیاتی تحقیق",
-        mob_engine: "تحفظاتی انجن",
-        mob_interface: "ایپ انٹرفیس",
-        mob_setup: "سیٹ اپ گائیڈ",
-        mob_ecn: "تعارفِ ای سی این (ECN)",
-        mob_wiki: "گٹ ہب وکی ↗",
-        hero_badge: "ہمیشہ کے لیے مفت · بغیر اشتہارات · مکمل آف لائن",
-        hero_title_1: "ڈیجیٹل لت اور وقت کے ضیاع کے خلاف",
-        hero_title_2: "مؤثر اور محفوظ ڈھال۔",
-        hero_desc: "یوٹیوب شارٹس، انسٹاگرام ریلز، توجہ بھٹکانے والی ایپس اور 1,30,000 سے زائد فحش ویب سائٹس کو بلاک کریں — مکمل طور پر آپ کے فون کے اندر، بغیر کسی سرور، بغیر ٹریکنگ اور بغیر بیٹری خرچ کیے۔",
-        hero_apk_default: "براہِ راست APK ڈاؤن لوڈ کریں",
-        hero_apk_tag: (tag) => `براہِ راست APK ڈاؤن لوڈ کریں (${tag})`,
-        hero_indus: "انڈس ایپ اسٹور (PhonePe)",
-        hero_apkpure: "اے پی کے پیور (APKPure)",
-        hero_obtainium: "خودکار اپ ڈیٹس کے لیے Obtainium میں شامل کریں",
-        rel_resolving: "گٹ ہب سے تصدیق شدہ تازہ ترین فائل تلاش کی جا رہی ہے...",
-        rel_ready: (name, mb) => `مستند APK تیار ہے: ${name} · ${mb} MB · از ای سی این / قاسم`,
-        rel_tag_only: (tag) => `تازہ ترین ورژن: ${tag}`,
-        rel_fallback: "ای سی این اور قاسم کی جانب سے تصدیق شدہ · ہمیشہ کے لیے مفت",
-        metric_1_val: "0 بائٹس",
-        metric_1_lbl: "ڈیٹا ٹریکنگ",
-        metric_2_val: "+1,30,000",
-        metric_2_lbl: "مضر ویب سائٹس بند",
-        metric_3_val: "100%",
-        metric_3_lbl: "مقامی وی پی این",
-        mockup_status_title: "تحفظاتی ڈھال فعال ہے",
-        mockup_status_sub: "شارٹس · ریلز · ویب فلٹر",
-        studies_kicker: "سائنسی شواہد اور اثرات",
-        studies_heading: "لامتناہی فیڈز اور موبائل کا بے جا استعمال آپ پر کیا اثر ڈالتا ہے؟",
-        studies_hint: "مکمل سائنسی تحقیق پڑھنے کے لیے کسی بھی کارڈ پر کلک کریں ←",
-        study_1_tag: "تحقیق 01",
-        study_1_stat: "15 سیکنڈ کے لوپس",
-        study_1_title: "ڈوپامین اور دماغی نظام کی خرابی",
-        study_1_desc: "مختصر ویڈیوز کس طرح دماغ کے انعامی نظام کو عادی بنا کر حقیقی محنت سے دور کرتی ہیں۔",
-        study_2_tag: "تحقیق 02",
-        study_2_stat: "40% کم توجہ",
-        study_2_title: "قوتِ حافظہ اور یکسوئی کا زوال",
-        study_2_desc: "تیزی سے بدلتے کلپس دماغ کی یادداشت اور گہرے مطالعے کی صلاحیت کو کمزور کرتے ہیں۔",
-        study_3_tag: "تحقیق 03",
-        study_3_stat: "2 گنا ذہنی دباؤ",
-        study_3_title: "نوجوانوں کی ذہنی صحت اور حفاظتِ نظر",
-        study_3_desc: "روزانہ 3 گھنٹے سے زائد اسکرولنگ بے چینی، مایوسی اور احساسِ کمتری کو دوگنا کر دیتی ہے۔",
-        study_4_tag: "تحقیق 04",
-        study_4_stat: "نیند میں خلل",
-        study_4_title: "نیند، بینائی اور گردن پر جسمانی دباؤ",
-        study_4_desc: "رات گئے موبائل کا استعمال نیند کے ہارمون کو روکتا اور آنکھوں و ریڑھ کی ہڈی کو نقصان پہنچاتا ہے۔",
-        study_cta: "سائنسی تفصیلات پڑھیں ←",
-        q1_tag: "صحت اور فراغت کی نعمت",
-        q1_ref: "صحیح البخاری: 6412",
-        q1_trans: "”دو نعمتیں ایسی ہیں جن کے بارے میں بہت سے لوگ دھوکے (خسارے) میں ہیں: صحت اور فراغت۔“",
-        q2_tag: "نگاہوں کی حفاظت اور پاکیزگی",
-        q2_ref: "سورۃ النور (24:30)",
-        q2_trans: "”مومن مردوں سے کہہ دیجیے کہ وہ اپنی نگاہیں نیچی رکھیں اور اپنی شرم گاہوں کی حفاظت کریں، یہی ان کے لیے زیادہ پاکیزہ ہے۔“",
-        engine_kicker: "بے جا بوجھ سے پاک نظام",
-        engine_heading: "چھ دقیق تحفظاتی حصار — کسی سمجھوتے کے بغیر",
-        feat_1_tag: "مخصوص فیڈ بلاکر",
-        feat_1_title: "شارٹس اور ریلز بند — تعلیمی لیکچرز اور پیغامات جاری",
-        feat_1_desc: "یوٹیوب سرچ، سبسکرپشنز یا ضروری پیغامات کو متاثر کیے بغیر صرف یوٹیوب شارٹس اور انسٹاگرام ریلز کو فوری طور پر بند کرتا ہے۔",
-        feat_1_bad: "شارٹس",
-        feat_1_good: "لیکچرز",
-        feat_1_chip1: "یوٹیوب شارٹس",
-        feat_1_chip2: "انسٹاگرام ریلز",
-        feat_1_chip3: "فوری خودکار اخراج",
-        feat_2_tag: "مقامی لوپ بیک وی پی این",
-        feat_2_title: "1,30,000+ مضر ڈومینز کی بندش",
-        feat_2_desc: "تمام براؤزرز اور انکوگنیٹو موڈ میں فحش ویب سائٹس کو براہِ راست فون کی ریم میں بلاک کرتا ہے۔",
-        feat_2_foot1: "کوئی بیرونی سرور نہیں",
-        feat_2_foot2: "مکمل رازداری",
-        feat_3_tag: "شعوری توقف",
-        feat_3_title: "ایپ کنٹرول کے تین درجات",
-        feat_3_desc: "کسی بھی ایپ کے لیے کھلا رکھیں، 15 سیکنڈ کا توقف لگائیں، یا مکمل بلاک منتخب کریں۔",
-        feat_3_m1: "کھلا",
-        feat_3_m2: "15 سیکنڈ توقف",
-        feat_3_m3: "مکمل بند",
-        feat_4_tag: "نظامِ مطالعہ",
-        feat_4_title: "پومودورو اور خودکار لاک",
-        feat_4_desc: "25، 50 یا 90 منٹ کے یکسوئی سیشنز یا روزانہ کے مقررہ اوقات میں خودکار لاک لگائیں۔",
-        feat_5_tag: "نفسانی خواہشات کے خلاف حصار",
-        feat_5_title: "سخت لاک اور وقت کی حفاظت",
-        feat_5_desc: "اینڈرائیڈ کی اندرونی گھڑی سے منسلک — فون کا وقت تبدیل کر کے بھی لاک نہیں توڑا جا سکتا۔",
-        feat_5_badge: "15 منٹ تا 7 دن کا وقفہ",
-        q3_tag: "آنکھ، کان اور دل کی جوابدہی",
-        q3_ref: "سورۃ بنی اسرائیل (17:36)",
-        q3_trans: "”بے شک کان، آنکھ اور دل — ان میں سے ہر ایک کے بارے میں باز پرس کی جائے گی۔“",
-        q4_tag: "لایعنی مشاغل سے اجتناب",
-        q4_ref: "جامع الترمذی: 2317",
-        q4_trans: "”انسان کے اسلام کی خوبی یہ ہے کہ وہ بے فائدہ اور لایعنی چیزوں کو چھوڑ دے۔“",
-        screens_kicker: "جدید کوٹلن اور کمپوز ٹیکنالوجی",
-        screens_heading: "آنکھوں کے سکون اور واضح استعمال کے لیے ڈارک موڈ انٹرفیس",
-        scr_1_title: "مرکزی ڈیش بورڈ",
-        scr_1_desc: "تحفظاتی حصار اور لاک ٹائمرز کی براہِ راست نگرانی",
-        scr_2_title: "ایپس اور شارٹس فلٹر",
-        scr_2_desc: "ہر ایپ کے لیے علیحدہ کھلا، توقف یا بلاک کا اصول",
-        scr_3_title: "نظامِ مطالعہ اور سخت لاک",
-        scr_3_desc: "پومودورو ٹائمر اور ناقابلِ شکست حفاظتی وقفے",
-        setup_kicker: "صرف 3 منٹ میں تیاری",
-        setup_heading: "پہلی مرتبہ انسٹال اور سیٹ اپ کرنے کا طریقہ",
-        step_1_tag: "مرحلہ 01",
-        step_1_title: "تصدیق شدہ APK انسٹال کریں",
-        step_1_desc: "اوپر دیے گئے بٹن سے فائل ڈاؤن لوڈ کریں اور پوچھنے پر نامعلوم ایپس انسٹال کرنے کی اجازت دیں۔",
-        step_2_tag: "مرحلہ 02",
-        step_2_title: "اکسیسبیلٹی (Accessibility) فعال کریں",
-        step_2_desc: "فوکس گارڈ کو آن کریں۔ اینڈرائیڈ 13 تا 16 میں پہلے App Info → ⋮ → Allow restricted settings کو فعال کریں۔",
-        step_3_tag: "مرحلہ 03",
-        step_3_title: "بیٹری کی پابندی ختم کریں",
-        step_3_desc: "بیٹری سیٹنگ میں Unrestricted منتخب کریں (اور Xiaomi, POCO, Realme, Vivo, Oppo میں Autostart آن کریں)۔",
-        step_4_tag: "مرحلہ 04",
-        step_4_title: "ویب شیلڈ فعال کریں",
-        step_4_desc: "Web ٹیب میں Block Adult Contents کو آن کریں (مکمل فلٹرنگ کے لیے کروم میں Secure DNS بند رکھیں)۔",
-        q5_tag: "کل (آخرت و مستقبل) کی تیاری",
-        q5_ref: "سورۃ الحشر (59:18)",
-        q5_trans: "”اے ایمان والو! اللہ سے ڈرو، اور ہر شخص کو یہ دیکھنا چاہیے کہ اس نے کل کے لیے آگے کیا بھیجا ہے۔“",
-        q6_tag: "جوانی اور فراغت کو غنیمت جاننا",
-        q6_ref: "المستدرک للحاکم: 7846",
-        q6_trans: "”پانچ چیزوں کو پانچ چیزوں سے پہلے غنیمت جانو: اپنی جوانی کو بڑھاپے سے پہلے، اور اپنی فراغت کو مشغولیت سے پہلے۔“",
-        ecn_badge: "باضابطہ فلاحی و تعلیمی اقدام · نصیرپور",
-        ecn_title: "ایجوکیشنل کمیٹی آف نصیرپور (ECN)",
-        ecn_desc: "فوکس گارڈ کو ایجوکیشنل کمیٹی آف نصیرپور (ECN) کی جانب سے ایک مفت فلاحی اور ڈیجیٹل اصلاحی منصوبے کے طور پر تیار کیا گیا ہے۔ یہ کمیٹی نصیرپور اور گردونواح کے طلبہ و نوجوانوں میں تعلیمی بیداری، اخلاقی تربیت اور ٹیکنالوجی کے بامقصد استعمال کے فروغ کے لیے سرگرمِ عمل ہے۔",
-        ecn_yt: "ای سی این یوٹیوب چینل",
-        ecn_p1_tag: "01 · تعلیمی رہنمائی",
-        ecn_p1_title: "طلبہ کی علمی و کریئر کونسلنگ",
-        ecn_p1_desc: "نصیرپور اور آس پاس کے طلبہ کے لیے مطالعاتی حلقوں، تعلیمی رہنمائی، وظائف کی معلومات اور مسابقتی امتحانات کی تیاری کا اہتمام۔",
-        ecn_p2_tag: "02 · ڈیجیٹل پاکیزگی",
-        ecn_p2_title: "نوجوانوں کی توجہ اور کردار کا تحفظ",
-        ecn_p2_desc: "مختصر ویڈیوز اور فحش مواد کے نقصانات کے پیشِ نظر ای سی این نے ہر طالب علم کے لیے ایک مفت اور محفوظ ڈیجیٹل ڈھال فراہم کی ہے۔",
-        ecn_p3_tag: "03 · اخلاقی ٹیکنالوجی",
-        ecn_p3_title: "بغیر اشتہارات، بغیر ڈیٹا فروخت",
-        ecn_p3_desc: "صدقۂ جاریہ اور عوامی فلاح کے جذبے کے تحت مکمل طور پر اوپن سورس (MIT License) — کسی تجارتی فیس یا سبسکرپشن کے بغیر۔",
-        q7_tag: "سورۃ المجادلہ (58:11) · ای سی این کا بنیادی مشن",
-        q7_trans: "”تم میں سے جو لوگ ایمان لائے اور جنہیں علم دیا گیا، اللہ ان کے درجات بلند فرمائے گا۔“",
-        foot_repo: "گٹ ہب کوڈ",
-        foot_wiki: "رہنمائی وکی",
-        foot_privacy: "رازداری کی پالیسی",
-        foot_bug: "خرابی کی اطلاع دیں",
-        foot_email: "ای میل",
-        foot_credit: "ایم آئی ٹی لائسنس · ایجوکیشنل کمیٹی آف نصیرپور (ECN) کا اقدام · تیاری و انجینئرنگ از",
-        foot_author: "قاسم",
-        modal_source_lbl: "مستند سائنسی حوالہ",
-        modal_cta: "فوکس گارڈ کے ذریعے اس عادت کو روکیں",
-        modal_close: "بند کریں"
-      }
-    };
-
-    const STUDIES = {
-      en: {
-        dopamine: {
-          badge: "Neurobiology · Reward & Prefrontal Circuits",
-          badgeClass: "bg-coral/15 text-coral border border-coral/30",
-          title: "Dopaminergic Hijack & Weakened Prefrontal Self-Control",
-          stat: "Key Mechanism: Ventral Striatum Hyper-Reactivity & Lower Prefrontal Theta Control",
-          paragraphs: [
-            "Algorithmic short-form feeds (Shorts, Reels, TikTok) exploit variable-ratio reinforcement schedules—delivering unpredictable bursts of novelty every few seconds. Functional MRI and EEG studies show that personalized short-form videos hyper-activate the ventral tegmental area (VTA) and ventral striatum while suppressing prefrontal cortex inhibitory control.",
-            "Heavy daily consumption (>2 hours/day) alters fronto-striatal connectivity toward bottom-up impulse seeking and reduces prefrontal theta power during executive tasks—making sustained reading, study, and prayer feel artificially unrewarding."
-          ],
-          citation: "Yan et al. (2024), NeuroImage / Behavioral Brain Research (EEG Prefrontal Theta & Short-Video Addiction) & Su et al. (2021), NeuroImage — 'Viewing personalized short-form videos activates the ventral tegmental area and disrupts default-mode self-control networks.'"
-        },
-        attention: {
-          badge: "Cognitive Psychology · Attention & Memory",
-          badgeClass: "bg-skyAccent/15 text-skyAccent border border-skyAccent/30",
-          title: "Attentional Fragmentation, Executive Strain & Memory Loss",
-          stat: "Key Finding: Strong Negative Correlation with Sustained Focus (r = −0.60)",
-          paragraphs: [
-            "Rapidly switching across unrelated 15–30 second clips induces severe attentional fragmentation and cognitive overload. Systematic reviews of short-form video consumption confirm significant impairments in sustained attention, prospective memory, and cognitive flexibility compared to long-form media.",
-            "In academic settings, high short-form video dependency strongly correlates with diminished attention focus (r = −0.60) and reduced comprehension of complex texts, while even the passive presence of a smartphone within reach drains available working memory."
-          ],
-          citation: "BMJ Public Health Systematic Review (2026) — 'Short-form video, cognitive and mental health outcomes'; Zhuo et al. (2024) on Short-Video Addiction & Attentional Focus; & Ward et al. (2017), JACR."
-        },
-        mental: {
-          badge: "Psychiatry & Public Health · Psychological Impact",
-          badgeClass: "bg-gold/15 text-gold border border-gold/30",
-          title: "Compulsive Escapism, Anxiety, Depression & Gaze Erosion",
-          stat: "Key Finding: Significant Meta-Analytic Links to Anxiety (r = 0.26) & Depression (r = 0.24)",
-          paragraphs: [
-            "A 2026 PRISMA systematic review and meta-analysis in the Journal of Medical Internet Research (JMIR) found that problematic short-form video use is significantly associated with elevated anxiety (r = 0.26), depressive symptoms (r = 0.24), and emotional dysregulation.",
-            "Driven by boredom-avoidance and immersive 'telepresence' (time distortion), algorithmic feeds amplify social comparison, immodest imagery, and outrage—eroding inner stillness (Sakinah), self-esteem, and real-world social connection."
-          ],
-          citation: "Tang et al. (2026), Journal of Medical Internet Research (JMIR) — 'Association Between Short-Form Video Use and Mental Health: Systematic Review and Meta-Analysis' & Riehm et al. (2019), JAMA Psychiatry."
-        },
-        physical: {
-          badge: "Sleep Medicine, Vision & Musculoskeletal · Physical Health",
-          badgeClass: "bg-mint/15 text-mint border border-mint/30",
-          title: "Sleep Architecture Loss, Digital Eye Strain & Neck Disability",
-          stat: "Key Finding: 2.34× Higher Odds of Chronic Neck Pain & ~50% Melatonin Drop",
-          paragraphs: [
-            "Pre-bedtime scrolling combines short-wavelength blue light (~50% evening melatonin suppression) with cognitive hyper-arousal, delaying REM sleep onset and degrading next-morning alertness and memory consolidation.",
-            "A 2025 meta-analysis in the Postgraduate Medical Journal revealed that smartphone overuse increases the odds of neck pain by 2.34× (aOR = 2.34) due to sustained cervical flexion ('tech neck'), while 2026 clinical data links problematic smartphone use directly to Computer Vision Syndrome (oculomotor strain) and tension headaches."
-          ],
-          citation: "Postgraduate Medical Journal Meta-Analysis (2025) — 'Association of smartphone overuse and neck pain'; BMC / PMC Clinical Study (2026) on PSU, Computer Vision Syndrome & Headaches; & Chang et al. (2015), PNAS."
-        }
-      },
-      ur: {
-        dopamine: {
-          badge: "علمِ اعصاب · دماغی انعامی نظام",
-          badgeClass: "bg-coral/15 text-coral border border-coral/30",
-          title: "ڈوپامین کی زیادتی اور قوتِ ارادی کی کمزوری",
-          stat: "اہم دریافت: دماغی مراکز کی غیر معمولی تحریک اور خود پر قابو پانے کی صلاحیت میں کمی",
-          paragraphs: [
-            "مختصر ویڈیوز (شارٹس، ریلز، ٹک ٹاک) غیر متوقع انعام کے نفسیاتی اصول پر کام کرتی ہیں جہاں ہر چند سیکنڈ بعد نیا بصری جھٹکا ملتا ہے۔ جدید ایم آر آئی اور ای ای جی (EEG) تحقیقات سے ثابت ہوا ہے کہ یہ ویڈیوز دماغ کے انعامی حصے (VTA) کو حد سے زیادہ متحرک کرتی ہیں جبکہ ضبطِ نفس کے مرکز (Prefrontal Cortex) کو کمزور کر دیتی ہیں۔",
-            "روزانہ دو گھنٹے سے زیادہ مختصر ویڈیوز دیکھنے سے دماغ فوری لذت کا عادی ہو جاتا ہے، جس کے نتیجے میں کتاب پڑھنے، مطالعہ کرنے اور عبادت میں یکسوئی حاصل کرنا مشکل ہو جاتا ہے۔"
-          ],
-          citation: "Yan et al. (2024), NeuroImage / Behavioral Brain Research & Su et al. (2021), NeuroImage — Short-Form Video & Prefrontal Self-Control Networks."
-        },
-        attention: {
-          badge: "علمِ نفسیات · توجہ اور حافظہ",
-          badgeClass: "bg-skyAccent/15 text-skyAccent border border-skyAccent/30",
-          title: "توجہ کا انتشار، ذہنی تھکاوٹ اور یادداشت کی کمزوری",
-          stat: "اہم دریافت: مستقل توجہ اور یکسوئی میں شدید کمی (r = −0.60)",
-          paragraphs: [
-            "ہر 15 سے 30 سیکنڈ میں غیر متعلقہ ویڈیوز بدلنے سے دماغ پر شدید معلوماتی بوجھ پڑتا ہے۔ 2026 کے منظم طبی جائزوں سے واضح ہوا ہے کہ مختصر ویڈیوز کی لت طویل مطالعے کے مقابلے میں مستقل توجہ، یادداشت اور فکری گہرائی کو بری طرح متاثر کرتی ہے۔",
-            "تعلیمی میدان میں اس کی لت رکھنے والے طلبہ میں توجہ کی صلاحیت نمایاں طور پر کم پائی گئی ہے، حتیٰ کہ مطالعے کے دوران موبائل کا قریب رکھا ہونا بھی دماغی صلاحیت کو تقسیم کر دیتا ہے۔"
-          ],
-          citation: "BMJ Public Health Systematic Review (2026); Zhuo et al. (2024) on Short-Video Addiction & Attentional Focus; & Ward et al. (2017), JACR."
-        },
-        mental: {
-          badge: "نفسیاتی صحت · نوجوانوں پر اثرات",
-          badgeClass: "bg-gold/15 text-gold border border-gold/30",
-          title: "اضطراب، ڈپریشن، احساسِ کمتری اور نگاہوں کی آلودگی",
-          stat: "اہم دریافت: بے چینی (r = 0.26) اور ڈپریشن (r = 0.24) سے براہِ راست تعلق",
-          paragraphs: [
-            "2026 میں جرنل آف میڈیکل انٹرنیٹ ریسرچ (JMIR) میں شائع ہونے والے عالمی تجزیے کے مطابق مختصر ویڈیوز کا بے جا استعمال ذہنی اضطراب، اداسی اور جذباتی بے چینی میں نمایاں اضافہ کرتا ہے۔",
-            "وقت کے ضیاع اور مصنوعی موازنے پر مبنی الگورتھم نوجوانوں میں بے حیائی، حسد اور ناآسودگی کو فروغ دیتے ہیں، جس سے دل کا سکون اور حقیقی سماجی تعلقات متاثر ہوتے ہیں۔"
-          ],
-          citation: "Tang et al. (2026), Journal of Medical Internet Research (JMIR) Meta-Analysis & Riehm et al. (2019), JAMA Psychiatry."
-        },
-        physical: {
-          badge: "طبِ نیند و جسمانی صحت · بینائی اور ریڑھ کی ہڈی",
-          badgeClass: "bg-mint/15 text-mint border border-mint/30",
-          title: "نیند کی خرابی، آنکھوں کی تھکن اور گردن کا دائمی درد",
-          stat: "اہم دریافت: گردن کے درد کے امکانات میں 2.34 گنا اضافہ اور نیند کے ہارمون میں 50% کمی",
-          paragraphs: [
-            "سونے سے پہلے اسکرین دیکھنے سے نکلنے والی نیلی روشنی جسم میں نیند لانے والے ہارمون (میلاٹونن) کو تقریباً 50 فیصد تک روک دیتی ہے، جس سے گہری نیند متاثر ہوتی ہے اور صبح سستی و تھکاوٹ رہتی ہے۔",
-            "2025 کے طبی میٹا اینالیسس کے مطابق موبائل کے زیادہ استعمال سے گردن جھکانے کے باعث گردن کے دائمی درد (Tech Neck) کا خطرہ 2.34 گنا بڑھ جاتا ہے، جبکہ 2026 کی تحقیقات اسے آنکھوں کی کمزوری اور سر درد سے جوڑتی ہیں۔"
-          ],
-          citation: "Postgraduate Medical Journal Meta-Analysis (2025); BMC / PMC Clinical Study (2026) on Computer Vision Syndrome; & Chang et al. (2015), PNAS."
-        }
-      }
-    };
-
-    function updateReleaseText() {
-      const heroLabel = document.getElementById("hero-apk-label");
-      const releaseMeta = document.getElementById("release-status");
-      const dict = I18N[currentLang];
-
-      if (resolvedApkInfo) {
-        if (heroLabel) heroLabel.textContent = dict.hero_apk_tag(resolvedApkInfo.tag);
-        if (releaseMeta) releaseMeta.textContent = dict.rel_ready(resolvedApkInfo.name, resolvedApkInfo.mb);
-      } else if (resolvedApkTag) {
-        if (heroLabel) heroLabel.textContent = dict.hero_apk_default;
-        if (releaseMeta) releaseMeta.textContent = dict.rel_tag_only(resolvedApkTag);
-      } else {
-        if (heroLabel) heroLabel.textContent = dict.hero_apk_default;
-        if (releaseMeta) releaseMeta.textContent = dict.rel_fallback;
-      }
+    const find = selector => document.querySelector(selector);
+    const menu = find(".menu");
+    const navigation = find("#main-nav");
+    function setMenu(open) {
+      menu.setAttribute("aria-expanded", String(open));
+      navigation.classList.toggle("open", open);
     }
-
-    function applyLanguage(lang) {
-      currentLang = lang;
-      const isUrdu = lang === "ur";
-      const html = document.documentElement;
-      html.setAttribute("lang", isUrdu ? "ur" : "en");
-      html.setAttribute("dir", isUrdu ? "rtl" : "ltr");
-
-      const dict = I18N[lang];
-      document.title = dict.page_title;
-
-      // Update Toggle Button Label
-      const toggleLabel = document.getElementById("lang-toggle-label");
-      if (toggleLabel) {
-        toggleLabel.textContent = isUrdu ? "English" : "اردو";
-        toggleLabel.className = isUrdu
-          ? "font-sans text-xs font-extrabold leading-none"
-          : "font-urdu text-xs leading-none";
-      }
-
-      // Hero column alignment for RTL vs LTR
-      const heroCopyCol = document.getElementById("hero-copy-col");
-      if (heroCopyCol) {
-        heroCopyCol.classList.toggle("lg:text-right", isUrdu);
-        heroCopyCol.classList.toggle("lg:text-left", !isUrdu);
-      }
-
-      // Apply all [data-i18n] strings
-      document.querySelectorAll("[data-i18n]").forEach((el) => {
-        const key = el.getAttribute("data-i18n");
-        if (typeof dict[key] === "string") {
-          el.textContent = dict[key];
-        }
-      });
-
-      updateReleaseText();
-
-      // Re-render modal if currently open
-      if (activeStudyKey) {
-        openStudyModal(activeStudyKey);
-      }
-
-      try {
-        localStorage.setItem("focusguard_lang", lang);
-      } catch (_) { }
-    }
-
-    document.getElementById("lang-toggle-btn")?.addEventListener("click", () => {
-      applyLanguage(currentLang === "en" ? "ur" : "en");
+    menu.addEventListener("click", () => setMenu(!navigation.classList.contains("open")));
+    document.addEventListener("click", event => {
+      if (!menu.contains(event.target) && !navigation.contains(event.target)) setMenu(false);
     });
+    navigation.addEventListener("click", event => {
+      if (event.target.closest("a")) setMenu(false);
+    });
+    document.addEventListener("focusin", event => {
+      if (!event.target.closest("header")) setMenu(false);
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && navigation.classList.contains("open")) {
+        setMenu(false);
+        menu.focus();
+      }
+    });
+    matchMedia("(min-width: 980px)").addEventListener("change", () => setMenu(false));
 
-    // Mobile Menu Toggle
-    const mobileMenuBtn = document.getElementById("mobile-menu-btn");
-    const mobileMenu = document.getElementById("mobile-menu");
+    // Native horizontal scrolling keeps touch, trackpad and keyboard input usable.
+    const reel = find(".reel");
+    const shots = [...reel.querySelectorAll(".shot")];
+    const previous = find('[data-scroll="-1"]');
+    const next = find('[data-scroll="1"]');
+    const track = find(".reel-track span");
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    function updateReel() {
+      if (!reel.scrollWidth || !reel.clientWidth) return;
+      const remaining = reel.scrollWidth - reel.clientWidth;
+      previous.disabled = reel.scrollLeft <= 1;
+      next.disabled = reel.scrollLeft >= remaining - 1;
+      track.style.width = 100 * reel.clientWidth / reel.scrollWidth + "%";
+      track.style.transform = "translateX(" + (100 * reel.scrollLeft / reel.clientWidth) + "%)";
+    }
+    function advanceReel(step) {
+      const stride = shots[1].offsetLeft - shots[0].offsetLeft;
+      reel.scrollBy({ left: step * stride, behavior: reducedMotion.matches ? "instant" : "smooth" });
+    }
+    previous.addEventListener("click", () => advanceReel(-1));
+    next.addEventListener("click", () => advanceReel(1));
+    reel.addEventListener("scroll", updateReel, { passive: true });
+    window.addEventListener("resize", updateReel);
+    updateReel();
 
-    if (mobileMenuBtn && mobileMenu) {
-      mobileMenuBtn.addEventListener("click", () => {
-        const isHidden = mobileMenu.classList.toggle("hidden");
-        mobileMenuBtn.setAttribute("aria-expanded", String(!isHidden));
+    const viewer = find("#viewer");
+    const installer = find("#installer");
+    const photo = find("#slide");
+    const fullSize = find("#slide-link");
+    let current = 0;
+    function showSlide(index) {
+      current = (index + shots.length) % shots.length;
+      const link = shots[current];
+      const preview = link.querySelector("img");
+      find("#slide-title").textContent = link.querySelector(".shot-label").textContent;
+      find("#slide-info").textContent = link.nextElementSibling.textContent;
+      find("#slide-index").textContent = "App tour   ·   " + (current + 1) + " / " + shots.length;
+      fullSize.href = link.href;
+      photo.alt = preview.alt;
+      photo.src = preview.src;
+      if (!viewer.open) viewer.showModal();
+    }
+    function enhanceLink(link, action) {
+      link.addEventListener("click", event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        action();
       });
-
-      document.querySelectorAll(".mobile-nav-link").forEach((link) => {
-        link.addEventListener("click", () => {
-          mobileMenu.classList.add("hidden");
-          mobileMenuBtn.setAttribute("aria-expanded", "false");
+    }
+    if (typeof viewer.showModal === "function") {
+      shots.forEach((link, index) => enhanceLink(link, () => showSlide(index)));
+      document.querySelectorAll("[data-tour]").forEach(link => enhanceLink(link, () => showSlide(0)));
+      document.querySelectorAll("[data-install]").forEach(link => enhanceLink(link, () => {
+        installer.showModal();
+        lookupRelease();
+      }));
+      document.querySelectorAll("dialog").forEach(dialog => {
+        dialog.addEventListener("click", event => {
+          if (event.target === dialog || event.target.closest("[data-close]")) dialog.close();
         });
       });
     }
-
-    // Clinical Studies Modal Handlers
-    const modalEl = document.getElementById("study-modal");
-    const modalPanel = document.getElementById("study-modal-panel");
-
-    function openStudyModal(key) {
-      const s = STUDIES[currentLang]?.[key];
-      if (!s || !modalEl) return;
-      activeStudyKey = key;
-
-      const badge = document.getElementById("modal-badge");
-      badge.className = `inline-block text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-1 rounded-full mb-3 pe-8 ${s.badgeClass}`;
-      badge.textContent = s.badge;
-
-      document.getElementById("modal-title").textContent = s.title;
-      document.getElementById("modal-stat").textContent = s.stat;
-      document.getElementById("modal-body").innerHTML = s.paragraphs.map((p) => `<p>${p}</p>`).join("");
-      document.getElementById("modal-citation").textContent = s.citation;
-
-      modalEl.classList.remove("hidden");
-      modalEl.scrollTop = 0;
-      document.body.style.overflow = "hidden";
-    }
-
-    function closeStudyModal() {
-      if (!modalEl) return;
-      activeStudyKey = null;
-      modalEl.classList.add("hidden");
-      document.body.style.overflow = "";
-    }
-
-    document.querySelectorAll(".study-trigger").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        openStudyModal(btn.getAttribute("data-study"));
-      });
+    viewer.querySelectorAll("[data-step]").forEach(button => {
+      button.addEventListener("click", () => showSlide(current + Number(button.dataset.step)));
     });
-
-    document.getElementById("modal-close-btn")?.addEventListener("click", closeStudyModal);
-    document.getElementById("modal-footer-close")?.addEventListener("click", closeStudyModal);
-
-    modalEl?.addEventListener("click", (e) => {
-      if (modalPanel && !modalPanel.contains(e.target)) {
-        closeStudyModal();
+    viewer.addEventListener("keydown", event => {
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        showSlide(current + (event.key === "ArrowLeft" ? -1 : 1));
       }
     });
-
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        closeStudyModal();
-        if (mobileMenu && !mobileMenu.classList.contains("hidden")) {
-          mobileMenu.classList.add("hidden");
-          mobileMenuBtn?.setAttribute("aria-expanded", "false");
+    let touchStart = null;
+    fullSize.addEventListener("touchstart", event => {
+      touchStart = event.touches.length === 1 ? event.touches[0].clientX : null;
+    }, { passive: true });
+    fullSize.addEventListener("touchend", event => {
+      if (touchStart !== null) {
+        const delta = event.changedTouches[0].clientX - touchStart;
+        if (Math.abs(delta) > 50) {
+          if (event.cancelable) event.preventDefault();
+          showSlide(current + (delta < 0 ? 1 : -1));
         }
       }
-    });
+      touchStart = null;
+    }, { passive: false });
+    fullSize.addEventListener("touchcancel", () => { touchStart = null; });
 
-    // Reveal Observer
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          entry.target.classList.add("in-view");
-          observer.unobserve(entry.target);
-        }
-      });
-    }, { threshold: 0.08 });
+    // Resolve the public release on demand. Keep the GitHub Releases link if the API is unavailable.
+    const releaseStatus = find("#release-status");
+    let pending = false;
+    let resolved = false;
+    async function lookupRelease() {
+      if (pending || resolved) return;
+      pending = true;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5500);
+      try {
+        const response = await fetch("https://api.github.com/repos/quasimkhan/FocusGuard/releases/latest", {
+          signal: controller.signal, credentials: "omit", referrerPolicy: "no-referrer"
+        });
+        if (!response.ok) throw new Error("Release unavailable");
+        const release = await response.json();
+        const asset = release.assets?.find(file =>
+          file.name?.toLowerCase().endsWith(".apk") && !/debug|unsigned|androidtest/i.test(file.name) &&
+          /^https:\/\/github\.com\/quasimkhan\/focusguard\/releases\/download\/[^/?#]+\/[^/?#]+\.apk$/i.test(file.browser_download_url));
+        if (!asset || !release.tag_name || release.draft || release.prerelease) throw new Error("No public APK");
+        const link = find("[data-apk]");
+        link.href = asset.browser_download_url;
+        link.querySelector("span").textContent = "Download APK";
+        find("#release-note").textContent = /^v?[01]\./i.test(release.tag_name)
+          ? "This download is " + release.tag_name + ". The tour previews version 2.0 and includes features missing from this release."
+          : "For Android 8 and up. Download the latest release directly from GitHub.";
+        const size = asset.size > 0 ? " · " + (asset.size / 1048576).toFixed(1) + " MB" : "";
+        releaseStatus.textContent = release.tag_name + size + " · GitHub Releases";
+        resolved = true;
+      } catch {
+        releaseStatus.textContent = "Choose the APK under Assets on GitHub.";
+      } finally {
+        clearTimeout(timeout);
+        pending = false;
+      }
+    }
 
-    document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
-
-    // Dynamic GitHub Latest Release APK Resolver
-    const apkButtons = document.querySelectorAll(".js-direct-apk");
-    const footerVersion = document.getElementById("footer-version");
-
-    fetch("https://api.github.com/repos/quasimkhan/FocusGuard/releases/latest")
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then((data) => {
-        if (data.tag_name) {
-          resolvedApkTag = data.tag_name;
-          if (footerVersion) footerVersion.textContent = data.tag_name;
-        }
-        const apk = (data.assets || []).find((a) => a.name.endsWith(".apk"));
-        if (apk) {
-          apkButtons.forEach((btn) => {
-            btn.href = apk.browser_download_url;
-            btn.setAttribute("download", apk.name);
-            btn.removeAttribute("target");
-          });
-          resolvedApkInfo = {
-            tag: data.tag_name,
-            name: apk.name,
-            mb: (apk.size / (1024 * 1024)).toFixed(1)
-          };
-        }
-        updateReleaseText();
-      })
-      .catch(() => {
-        updateReleaseText();
-      });
-
-    // Initialize default English (or saved preference)
-    try {
-      const savedLang = localStorage.getItem("focusguard_lang");
-      if (savedLang === "ur") applyLanguage("ur");
-    } catch (_) { }
+    const studies = find("#studies");
+    function revealReading() {
+      if (location.hash === "#studies") studies.open = true;
+    }
+    window.addEventListener("hashchange", revealReading);
+    revealReading();
   </script>
 </body>
 

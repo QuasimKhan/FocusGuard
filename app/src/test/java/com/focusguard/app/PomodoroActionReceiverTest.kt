@@ -1,43 +1,30 @@
 package com.focusguard.app
 
-import android.content.Context
-import android.content.Intent
-import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Before
+import org.junit.Assert.*
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
+import java.time.*
 
-@RunWith(RobolectricTestRunner::class)
 class PomodoroActionReceiverTest {
-    private lateinit var context: Context
-
-    @Before
-    fun setUp() {
-        context = RuntimeEnvironment.getApplication()
-        context.getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+    private val state = enabled.copy(settings=SettingsData(lockWork=false,autoBreak=true,checkIn=true)).start(noon,"History")
+    private val id = state.runtime.session!!.id
+    private val later = noon.later(25)
+    private fun apply(action: String) = PomodoroActionReceiver.applyAction(state,noon,id,action)
+    @Test fun endUnlocked() = assertNull(apply("end").runtime.session)
+    @Test fun endEarlyNoCredit() = assertTrue(apply("end").days.isEmpty())
+    @Test fun wrongPhaseIgnored() = assertEquals(state,PomodoroActionReceiver.applyAction(state,noon,"old","end"))
+    @Test fun nextBeforeCompletionIgnored() = assertEquals(state,apply("next"))
+    @Test fun halfway() = assertTrue(state.reconcile(noon.later(13)).runtime.session!!.checked)
+    @Test fun onlyOneCredit() {
+        val done = state.reconcile(later)
+        assertEquals(done,done.reconcile(later))
+        assertEquals(1,done.days.values.single().sessions)
+        assertTrue(done.runtime.session!!.rest)
+        assertFalse(done.runtime.session!!.locked)
     }
-
-    @After
-    fun tearDown() {
-        context.getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+    @Test fun staleActionCannotStopBreak() {
+        val done = state.reconcile(later)
+        assertEquals(done,PomodoroActionReceiver.applyAction(done,later,id,"end"))
     }
-
-    @Test
-    fun notificationActionStartsTheRequestedPomodoroPhase() {
-        val intent = Intent(context, PomodoroActionReceiver::class.java).apply {
-            action = FocusNotifier.ACTION_START_POMODORO
-            putExtra(FocusNotifier.EXTRA_POMODORO_MINUTES, 10)
-            putExtra(FocusNotifier.EXTRA_POMODORO_PHASE, FocusPrefs.POMO_PHASE_BREAK)
-            putExtra(FocusNotifier.EXTRA_POMODORO_SUBJECT, "Biology")
-        }
-
-        PomodoroActionReceiver().onReceive(context, intent)
-
-        assertEquals(FocusPrefs.POMO_PHASE_BREAK, FocusPrefs.getPomodoroPhase(context))
-        assertEquals("Biology", FocusPrefs.getPomodoroSubject(context))
-        assertEquals(10, FocusPrefs.getPomodoroPlannedMinutes(context))
-    }
+    @Test fun lateReceiverSkipsElapsedBreak() = assertNull(state.reconcile(noon.later(31)).runtime.session)
+    @Test fun noExtraCreditForBreak() = assertEquals(25,state.reconcile(later).reconcile(noon.later(31)).days.values.single().focused)
 }

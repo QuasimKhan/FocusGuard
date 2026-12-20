@@ -1,207 +1,87 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.focusguard.app
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import android.content.Context
+import android.content.Intent
+import android.os.SystemClock
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.*
+import kotlinx.coroutines.*
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+
+import android.app.Activity
+import android.net.VpnService
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 @Composable
-fun WebsitesAndDnsTab(
-    vpnActive: Boolean,
-    vpnTunnelRunning: Boolean,
-    masterActive: Boolean,
-    isLocked: Boolean,
-    staticDomainCount: Int,
-    onToggleVpn: (Boolean) -> Unit,
-    onShowHelp: (AssistantTopic) -> Unit
-) {
+fun WebTab(state: FocusState, audit: PermissionAudit) {
     val context = LocalContext.current
-    var domainInput by remember { mutableStateOf("") }
-    var customDomains by remember {
-        mutableStateOf(FocusPrefs.getCustomBlockedDomains(context).sorted())
+    val repo = context.repo
+    val config = state.settings
+    val locked = state.locked(repo.now())
+    val authorize = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        VpnConsentGate.onAuthorizationResult(it.resultCode,Activity.RESULT_OK) { repo.settings { s -> s.copy(web = true) } ; GuardRuntime.refresh(context) }
     }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        SectionPanel {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                    Text(
-                        text = "Website & Adult Blocker",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = "$staticDomainCount adult sites blocked + smart mirror guard",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
-                    )
-                }
-                AssistantTipButton(
-                    contentDesc = "Help with Website Blocker",
-                    onClick = { onShowHelp(AssistantTopic.WEB_BLOCKER) }
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Switch(
-                    checked = vpnActive,
-                    enabled = !isLocked || !vpnActive,
-                    onCheckedChange = onToggleVpn
-                )
-            }
-            if (vpnActive && !vpnTunnelRunning) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (masterActive) {
-                                "Website filter is configured but not running. Tap Restart to resume."
-                            } else {
-                                "Website filter is paused with the main protection switch. Your setting is saved."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (masterActive) {
-                            TextButton(onClick = { onToggleVpn(true) }) {
-                                Text("Restart")
-                            }
-                        }
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = { SystemGuardIntents.openVpnSettings(context) },
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            ) {
-                Text("Open Phone VPN Settings", fontSize = 13.sp)
-            }
+    fun connect() {
+        runCatching {
+            val consent = VpnService.prepare(context)
+            if (consent != null) authorize.launch(consent)
+            else { repo.settings { it.copy(web = true) }; GuardRuntime.refresh(context) }
+        }.onFailure { repo.error.value = "Open VPN settings to check access." }
+    }
+    Panel("DNS shield","Filters adult sites and your domains using a local VPN. DNS queries may use Cloudflare or Quad9. Another VPN, encrypted DNS or a hidden browser address may prevent filtering. Visible addresses are checked in supported browsers, including private tabs.") {
+        Toggle("Filter adult sites",config.web,!locked || !config.web) { enabled ->
+            if (enabled) connect() else repo.settings { it.copy(web = false) }
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val stackDomainEntry = maxWidth < 390.dp || LocalDensity.current.fontScale > 1.25f
-            val addDomain = {
-                FocusPrefs.addBlockedDomain(context, domainInput)
-                customDomains = FocusPrefs.getCustomBlockedDomains(context).sorted()
-                domainInput = ""
-            }
-            if (stackDomainEntry) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = domainInput,
-                        onValueChange = { domainInput = it },
-                        label = { Text("Block website or *keyword*") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = addDomain,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Block Website") }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = domainInput,
-                        onValueChange = { domainInput = it },
-                        label = { Text("Block website or *keyword*") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = addDomain,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.heightIn(min = 52.dp)
-                    ) { Text("Block") }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (customDomains.isEmpty()) {
-                item(key = "empty-domains") {
-                    Text(
-                        text = "No custom websites added yet. Examples: youtube.com or *shorts*",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                }
-            } else {
-                items(customDomains, key = { it }) { domain ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            domain,
-                            fontSize = 14.sp,
-                            color = TextPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (!isLocked) {
-                            TextButton(
-                                onClick = {
-                                    FocusPrefs.removeBlockedDomain(context, domain)
-                                    customDomains = FocusPrefs.getCustomBlockedDomains(context).sorted()
-                                }
-                            ) { Text("Remove", fontSize = 12.sp) }
-                        } else {
-                            Text("Locked", fontSize = 11.sp, color = TextMuted)
-                        }
-                    }
-                    HorizontalDivider(thickness = 0.5.dp, color = HairlineBorder)
+        Note(when {
+            !config.master -> "Protection paused"
+            audit.tunnel -> "✓ DNS shield active"
+            audit.loading -> "Starting shield"
+            config.web && !audit.vpn -> "VPN access needed"
+            config.web -> "Shield stopped"
+            else -> "Shield off"
+        })
+        if (config.web && !audit.tunnel && !audit.loading && config.master)
+            OutlinedButton({ connect() }) { Text("Reconnect") }
+    }
+    Spacer(Modifier.height(Space.gap))
+    Panel("Custom domains","Add a host such as example.org or *.example.org. With the shield off, only visible addresses in supported browsers can be checked through Accessibility.") {
+        var entry by rememberSaveable { mutableStateOf("") }
+        Field("Domain",entry,253) { entry = it }
+        val domain = DomainBlocklist.normalize(entry)
+        val valid = DomainBlocklist.validRule(domain)
+        if (entry.isNotBlank() && !valid) Note("Enter a valid domain.")
+        Button({ repo.settings { it.copy(domains = it.domains + domain) }; entry = "" },
+            enabled = valid && domain !in config.domains) { Text("Add domain") }
+        config.domains.sorted().forEach { name ->
+            key(name) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(name,Modifier.weight(1f))
+                    TextButton({ repo.settings { it.copy(domains = it.domains - name) } },enabled = !locked) { Text("Remove") }
                 }
             }
         }

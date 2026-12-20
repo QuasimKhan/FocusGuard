@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108">
+  <defs>
+    <linearGradient id="jade" x1="16%" y1="9%" x2="80%" y2="90%">
+      <stop stop-color="#008979"/>
+      <stop offset=".5" stop-color="#00564f"/>
+      <stop offset="1" stop-color="#062f36"/>
+    </linearGradient>
+  </defs>
+  <rect width="108" height="108" rx="31" fill="url(#jade)"/>
+  <g transform="translate(54 54) scale(1.2) translate(-54 -54)">
+    <path fill="#F1FFF9" d="M54,24 Q56,24 59,25.3 L76,32 Q80,33.5 80,38 L80,49 C80,65 70,77 56,84 Q54,85 52,84 C38,77 28,65 28,49 L28,38 Q28,33.5 32,32 L49,25.3 Q52,24 54,24 Z" />
+    <path fill="#6FE4C0" d="M30,61 Q41,73 62,64 Q73,59 80,45 V49 C80,65 70,77 56,84 Q54,85 52,84 Q36,76 30,61Z" />
+    <path fill="#00564F" d="M54,36 A16.5,16.5 0,1 0,70.5 52.5 L63,52.5 A9,9 0,1 1,54 43.5 Z M54,48.5 A4,4 0,1 1,54 56.5 A4,4 0,1 1,54 48.5 Z M59,36.7 Q67,39.2 70,47.5 L62,47.5 Q61,45.5 59,44.8 Z" />
+    <path fill="#006D60" d="M59,36.7 Q67,39.2 70,47.5 L62,47.5 Q61,45.5 59,44.8 Z" />
+  </g>
+</svg>

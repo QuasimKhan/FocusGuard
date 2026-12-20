@@ -1,4 +1,3 @@
-
 <div align="center">
 
 # FocusGuard by [Quasim.](https://linkedin.com/in/quasimkhan)
@@ -8,12 +7,12 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/quasimkhan/FocusGuard?style=for-the-badge&color=62BCEB&labelColor=111B25&label=Release)](https://github.com/quasimkhan/FocusGuard/releases/latest)
 [![Total Downloads](https://img.shields.io/github/downloads/quasimkhan/FocusGuard/total?style=for-the-badge&color=79C6A5&labelColor=111B25&label=Downloads)](https://github.com/quasimkhan/FocusGuard/releases/latest)
-[![Platform](https://img.shields.io/badge/Android-10%2B%20(API%2029--36)-FFC66D?style=for-the-badge&labelColor=111B25)](https://github.com/quasimkhan/FocusGuard/releases/latest)
+[![Platform](https://img.shields.io/badge/Android-8%2B%20(API%2026+)-FFC66D?style=for-the-badge&labelColor=111B25)](https://github.com/quasimkhan/FocusGuard/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-E9EFF5?style=for-the-badge&labelColor=111B25)](LICENSE)
 
 <br/>
 
-**A zero-bloat, 100% on-device Android distraction blocker, short-form video filter, local DNS adult firewall, and focus study lock with best-effort tamper friction.**
+**Study timers, app rules and an optional DNS shield for Android 8 and later.**
 
 <br />
 
@@ -28,26 +27,9 @@
 
 ---
 
-## Why FocusGuard?
+## FocusGuard 2.0
 
-Most blockers require subscriptions, cloud accounts, or invasive analytics.
-
-**FocusGuard** runs every shield locally inside your phone's memory, giving you precise control over attention traps without slowing down your device or sending personal data off your phone.
-
-| Core Engine | Capabilities & Protection |
-| :--- | :--- |
-| **Surgical Shorts & Reels Filter** | Automatically exits **YouTube Shorts** and **Instagram Reels** the moment they open, while keeping long-form lectures, search, subscriptions, and DMs working normally. |
-| **3-Mode App Control** | Assign every installed app to **Open**, **15s Pause**, or **Block**. The 15-second pause enforces a mindful breathing prompt before unlocking a temporary 5-minute pass. |
-| **On-Device Web & Adult Shield** | Local loopback DNS firewall (**IPv4 + IPv6**) blocking **130,000+ adult domains**, rotating mirror sites, and custom wildcard rules across Chrome, Brave, Firefox, and Incognito tabs—with zero external VPN servers or internet slowdown. |
-| **Study OS** | Built-in Deep-Work Pomodoro timer (**25m · 50m · 90m**) with daily focus tracking, plus a recurring **Daily Auto-Lock Window** with an independent, add-only app list while active. |
-| **Anti-Impulse Armor** | Best-effort tamper friction while Accessibility is enabled, plus monotonic cooldown timers (**15m to 7d**) anchored to Android's uptime clock so changing device time cannot bypass active locks. |
-| **100% Private & Open Source** | Written in native **Kotlin & Jetpack Compose**. Zero accounts, zero analytics SDKs, zero ads—openly available under the [MIT License](LICENSE). |
-
----
-
-## Download & Install on Android
-
-> **Distribution Note:** Because FocusGuard uses Android Accessibility and local VPN APIs for system-wide blocking, it is distributed via verified GitHub Releases, Indus Appstore, APKPure, and Obtainium rather than the Google Play Store.
+FocusGuard is a free Kotlin and Jetpack Compose app from the Educational Committee of Naseerpur. It requires no account. The current source tree may be newer than the published APK.
 
 ### Official Download Channels
 
@@ -60,69 +42,28 @@ Most blockers require subscriptions, cloud accounts, or invasive analytics.
 
 ---
 
-## First-Time Android Setup Guide
+## Getting started
 
-### Step 1: Install the APK
+1. Choose **Get started** or **Restore from Local Backup**. Set your name, primary goal, greeting and daily target. You can change these in Settings.
+2. Allow **Usage Access** for app rules and screen time, and **Display over apps** for the intervention screen. Neither Device Admin nor Accessibility is required to enter the dashboard. Before Strict Lock or locked focus, you can enable **Uninstall protection**. Android requires admin deactivation before normal uninstall. This persists between sessions. Finish active locks to deactivate inside FocusGuard, or use Android Settings → Device admin apps at any time.
+3. Allow notifications for the live countdown, schedule alerts, reminders and updates. Exact alarm access improves timing while asleep. Use **Battery** to open Android’s background-use request for FocusGuard. If unavailable, open App info → Battery → Unrestricted. Review any manufacturer startup panel independently. Auto-start is a self-confirmation.
+4. In **Block**, choose Open, Pause or Block. Pause offers a five-minute pass after 15 seconds. Block and scheduled restrictions take priority. Optional Accessibility checks supported video feeds and visible browser addresses. The DNS shield requires separate VPN consent.
+5. In **Study Mode**, choose 25, 50, 90 or custom minutes, a subject and a goal. Add independent weekday windows. Equal times cover a full selected day. An overnight window continues into the next morning. Completed sessions count toward your target. A 15-minute day counts toward your streak.
+6. **Insights** shows observed screen time, attempts, exits, DNS blocks and focus history. Totals exclude essential and listed payment apps and intervals when monitoring is unavailable.
 
-1. Open the [**Latest Release Page**](https://github.com/quasimkhan/FocusGuard/releases/latest) on your Android phone, or use **Indus Appstore** or **APKPure**.
-2. Under **Assets**, tap `FocusGuard-<version-tag>-Quasim.apk`.
-3. Open the downloaded `.apk` file and tap **Install**.
-4. If prompted, grant **Install unknown apps** permission to your browser or file manager.
+## Recovery and compatibility
 
-### Step 2: Enable the Accessibility Engine (Android 13–16)
+Strict Lock protects rules and the master switch until the cooldown ends. Use **Settings → Request unlock** to begin that wait. Active schedules offer **Recover schedules**, which suspends windows after 15 minutes and any remaining strict or locked work period. Re-enable saved windows individually after editing. The app never automatically presses Back on a Settings screen.
 
-1. Open **FocusGuard** and tap **Open Accessibility settings** on the *Accessibility Service Offline* banner.
-2. Under **Downloaded apps**, tap **FocusGuard**.
-3. If FocusGuard is greyed out with a **Restricted setting** message:
-   - Open **Phone Settings → Apps → FocusGuard**.
-   - Tap the three-dot menu (`⋮`) in the top-right corner.
-   - Select **Allow restricted settings** and authenticate with your PIN or fingerprint.
-4. Return to **Settings → Accessibility → FocusGuard**.
-5. Switch **Use FocusGuard** to **ON**.
+Some banks, UPI apps and IRCTC reject any active Accessibility service. **Settings → Banking and Travel Pause** disconnects FocusGuard’s service for 15 minutes. With Usage Access and display permission, general app rules continue. Re-enable Accessibility yourself after the reminder. If you need this during Strict Lock, allow it before locking. A bank may separately disallow overlays, VPNs or device configurations. Follow the provider’s instructions.
 
-### Step 3: Keep FocusGuard Running in the Background
+Android can delay foreground events and alarms, restrict overlays, kill services or hide private-tab addresses. Split-screen, picture-in-picture and app-specific video layouts vary. The local VPN handles routed DNS queries. Cached pages, encrypted DNS and other VPNs can limit coverage. Check **Settings → System health** after reboot or permission changes.
 
-Android phone manufacturers aggressively stop background services unless they are exempted.
+## Keeping a local copy
 
-1. Long-press the **FocusGuard** icon on your home screen.
-2. Tap **App info**.
-3. Set **Battery** to **Unrestricted / No restrictions**.
-4. On **Xiaomi / POCO / Redmi / Realme / Vivo / Oppo**, also turn **Autostart** **ON**.
+In **Settings → Backup & restore**, select a device folder such as Documents/FocusGuard and confirm a recovery passphrase. Wait for the verified timestamp before uninstalling. **Save now** forces a fresh copy. Store that passphrase separately. After reinstalling, select the newest verified JSON file from Welcome or Settings, enter the passphrase, review and confirm. Grant permissions and select a backup folder again.
 
-### Step 4: Activate Web Shield & Armor Protection
-
-1. Open the **Web** tab in FocusGuard.
-2. Switch **Block Adult Contents (Local DNS Shield)** to **ON**.
-3. Tap **OK** on Android's local VPN connection prompt.
-
-   **Chrome Tip:** Open **Chrome Settings → Privacy and security → Use secure DNS** and turn it **Off** so Chrome routes DNS lookups through FocusGuard's local shield.
-
-4. In **Armor**, optionally enable the **Device Admin** warning.
-
-   Regular Device Admin enrollment cannot guarantee uninstall prevention. While a focus lock is active and Accessibility is enabled, FocusGuard attempts to dismiss a clearly identified FocusGuard uninstall confirmation. Some OEM installer screens do not expose enough information and may fail open.
-
----
-
-## Daily Auto-Lock Window & Notifications
-
-Open **Study OS**, enable **Daily Auto-Lock Window**, set the **Start Time** and **End Time**, then search and select the apps for this schedule.
-
-- **Independent Schedule List:** This list is separate from the global `Open` / `15s` / `Block` modes in the **Apps** tab. Schedule-only apps remain usable outside the window, while any global rule remains in effect.
-- **Boundary Rules:** The start minute is included, and the end minute is excluded. Overnight windows, such as `22:00` to `06:00`, are supported. Matching start and end times enforce all day.
-- **Exact Alarms (Android 12+):** Allow **Alarms & reminders** access in Study OS for precise mid-session transitions and boundary alerts. If unavailable, FocusGuard still checks the schedule whenever a foreground app changes, though an already-open app and its alert may update late.
-- **Focus Notifications (Android 13+):** Enabling the schedule or **Comic Focus Nudges** prompts for notification permission. Choose **Not now** to keep using FocusGuard silently—blocking still remains active. You can verify or toggle individual channels (**Daily Auto-Lock**, **App Block**, **Comic Nudge**) anytime in **Android App info → Notifications**.
-
----
-
-## Automatic In-App Updates
-
-FocusGuard checks GitHub Releases automatically every 24 hours, or manually via **Armor → Check Updates**.
-
-Whenever a newer release is published, an **Update Available** banner appears at the top of the dashboard.
-
-Tap **Download** and install the signed APK directly over your existing app without losing any blocklists, schedules, or focus stats.
-
----
+Android system restore depends on the device and backup transport. Without a retained local file or Android restore, uninstalling deletes private data. See [privacy and retention](PRIVACY.md) and the [v2 verification guide](docs/V2-verification.md).
 
 ## Building & Releasing from Source
 

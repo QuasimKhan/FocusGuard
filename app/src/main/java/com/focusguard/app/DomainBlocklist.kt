@@ -50,23 +50,37 @@ object DomainBlocklist {
                     }
                 }
             } catch (_: Exception) {
+                return 0
             }
+            if (loaded.isEmpty()) return 0
             staticDomains = loaded
             return loaded.size
         }
     }
 
-    fun isBlocked(context: Context, queryDomain: String): Boolean {
-        if (!FocusPrefs.isEnforcementActive(context)) return false
-        val cleanDomain = queryDomain.lowercase().trimEnd('.')
-        if (cleanDomain.isBlank()) return false
+    @Volatile private var cached = Compiled(emptySet())
+    private class Compiled(val rules: Set<String>) {
+        val patterns = rules.filter { '*' in it }.map(::wildcardToRegex)
+    }
 
-        val baseSet = staticDomains ?: run {
-            ensureLoaded(context)
-            staticDomains ?: emptySet()
-        }
-        val customSet = FocusPrefs.getCustomBlockedDomains(context)
-        return matchesBlocklist(cleanDomain, baseSet, customSet)
+    fun normalize(raw: String): String = raw.trim().lowercase().removePrefix("https://").removePrefix("http://")
+        .substringBefore('/').substringBefore('?').substringBefore('#').substringAfterLast('@')
+        .substringBefore(':').trimEnd('.').removePrefix("www.")
+
+    fun validRule(rule: String) = rule.length in 3..253 && rule.any(Char::isLetterOrDigit) &&
+        rule.count { it == '*' } <= 2 && ('.' in rule || '*' in rule) &&
+        rule.split('.').all { it.length in 1..63 && it.all { c -> c.isLetterOrDigit() || c in "-*" } }
+
+    fun prepare(rules: Set<String>) {
+        if (cached.rules != rules) cached = Compiled(rules)
+    }
+
+    fun isBlocked(context: Context, queryDomain: String): Boolean {
+        val config = context.repo.state.value?.settings ?: return false
+        if (!config.master) return false
+        val domain = normalize(queryDomain)
+        val custom = cached
+        return matchesBlocklist(domain, if (config.web) staticDomains.orEmpty() else emptySet(), custom.rules, custom.patterns, config.web)
     }
 
     internal fun wildcardToRegex(rule: String): Regex {
@@ -77,13 +91,15 @@ object DomainBlocklist {
     internal fun matchesBlocklist(
         cleanDomain: String,
         baseSet: Set<String>,
-        customSet: Set<String>
+        customSet: Set<String>,
+        patterns: List<Regex> = customSet.filter { '*' in it }.map(::wildcardToRegex),
+        adult: Boolean = true
     ): Boolean {
         if (cleanDomain.isBlank()) return false
 
         // 1. Check custom wildcard rules (e.g., *xhamester* or *.desi)
-        for (rule in customSet) {
-            if (rule.contains("*") && wildcardToRegex(rule).matches(cleanDomain)) {
+        for (pattern in patterns) {
+            if (pattern.matches(cleanDomain)) {
                 return true
             }
         }
@@ -97,6 +113,7 @@ object DomainBlocklist {
             candidate = candidate.substringAfter(".")
         }
 
+        if (!adult) return false
         // 3. Heuristic check for rotating mirror domains (e.g., xhamester46.desi)
         val labels = cleanDomain.split(".")
         if (labels.size >= 2) {

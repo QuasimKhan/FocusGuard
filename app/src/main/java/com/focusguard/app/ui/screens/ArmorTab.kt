@@ -1,650 +1,355 @@
+@file:OptIn(
+        androidx.compose.material3.ExperimentalMaterial3Api::class,
+        androidx.compose.foundation.layout.ExperimentalLayoutApi::class
+)
+
 package com.focusguard.app
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.*
+import kotlinx.coroutines.*
 
 @Composable
-fun ShieldLockTab(
-    audit: PermissionAudit,
-    personalization: UserPersonalization,
-    onOpenPersonalize: () -> Unit,
-    bankingPauseRemainingMs: Long,
-    onEnableUnrestrictedBattery: () -> Unit,
-    onEnableAutoStart: () -> Unit,
-    onRefreshAudit: () -> Unit,
-    onBankingPauseChanged: () -> Unit,
-    vpnActive: Boolean,
-    vpnTunnelRunning: Boolean,
-    lockState: Int,
-    remainingMs: Long,
-    requestConfirmation: ConfirmationRequester,
-    onUpdateFound: (ReleaseUpdate) -> Unit,
-    onLockStateChanged: () -> Unit,
-    onShowHelp: (AssistantTopic) -> Unit
-) {
+fun ArmorTab(state: FocusState, audit: PermissionAudit, route: Route) {
     val context = LocalContext.current
-    val uriHandler = LocalUriHandler.current
-    val scope = rememberCoroutineScope()
-    val installedVersion = remember { UpdateChecker.getInstalledVersion(context) }
-
-    var updateStatusText by remember { mutableStateOf<String?>(null) }
-    var isCheckingUpdate by remember { mutableStateOf(false) }
-    var hybridFallback by remember { mutableStateOf(FocusPrefs.isHybridFallbackEnabled(context)) }
-    val allowPauseInStrict = PersonalizationPrefs.load(context).allowBankingPauseDuringStrictLock
-
-    val presets = listOf(15 to "15m", 60 to "1h", 360 to "6h", 1440 to "24h", 10080 to "7d")
-    var selectedMinutes by remember { mutableIntStateOf(1440) }
-
-    fun reportIssue() {
-        val title = Uri.encode("[Bug Report] v$installedVersion on ${Build.MANUFACTURER} ${Build.MODEL}")
-        val body = Uri.encode(
-            "### Describe the issue\n(Write what happened here)\n\n" +
-                "---\n### Device Diagnostics\n" +
-                "- **App Version:** v$installedVersion\n" +
-                "- **Device:** ${Build.MANUFACTURER} ${Build.MODEL}\n" +
-                "- **Android SDK:** ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
-                "- **App & Screen Guard:** ${if (audit.accessibilityAlive) "CONNECTED" else if (audit.accessibilityEnabledInSystem) "DISCONNECTED" else "OFF"}\n" +
-                "- **Hybrid Guard:** ${if (audit.hybridGuardReady) "READY" else "NOT_CONFIGURED"}\n" +
-                "- **Website Blocker:** ${if (vpnTunnelRunning) "ACTIVE" else if (vpnActive) "PAUSED_BY_OS" else "OFF"}\n" +
-                "- **Uninstall Protection:** ${if (audit.deviceAdminActive) "ACTIVE" else "OFF"}\n" +
-                "- **Background Protection:** ${if (audit.batteryUnrestricted) "YES" else "RESTRICTED"}\n"
-        )
-        runCatching {
-            uriHandler.openUri("https://github.com/quasimkhan/FocusGuard/issues/new?title=$title&body=$body")
-        }
-    }
-
-    fun checkForUpdates() {
-        if (isCheckingUpdate) return
-        isCheckingUpdate = true
-        updateStatusText = "Checking for updates..."
-        scope.launch {
-            when (val result = UpdateChecker.checkForUpdate(context, force = true)) {
-                is UpdateCheckResult.UpdateAvailable -> {
-                    updateStatusText = "New update ${result.update.latestTag} is ready!"
-                    onUpdateFound(result.update)
-                }
-                is UpdateCheckResult.UpToDate ->
-                    updateStatusText = "You are on the latest version (v${result.currentVersion})"
-                is UpdateCheckResult.Error -> updateStatusText = result.reason
+    val repo = context.repo
+    val config = state.settings
+    val profile = config.profile
+    val message by GuardRuntime.problem.collectAsStateWithLifecycle()
+    var modal by rememberSaveable { mutableStateOf("") }
+    val scroll = rememberLazyListState()
+    LaunchedEffect(route) { if (route == Route.RELEASES) scroll.scrollToItem(6) }
+    LazyColumn(
+            Modifier.fillMaxSize(),
+            state = scroll,
+            contentPadding = pageMargins,
+            verticalArrangement = stack
+    ) {
+        item("title") {
+            Text("Settings", style = type.headlineLarge)
+            TextButton({ modal = "Profile" }) {
+                Text("Edit profile · ${profile.displayName.ifBlank { profile.profileType.label }}")
             }
-            isCheckingUpdate = false
         }
-    }
-
-    Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        SectionPanel {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        item("health") {
+            Panel(
+                    "System health",
+                    "App rules need Usage Access and a display method. Banking and Travel Pause disconnects Accessibility, so display permission is recommended."
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Your focus profile",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${personalization.profileType.label} · ${personalization.dailyGoalMinutes} min daily goal",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
-                    )
+                Toggle("Protection", config.master, !config.master || !state.locked(repo.now())) {
+                        on ->
+                    repo.settings { it.copy(master = on) }
                 }
-                OutlinedButton(
-                    onClick = onOpenPersonalize,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.heightIn(min = 44.dp)
-                ) {
-                    Text("Personalize")
-                }
-            }
-            if (personalization.displayName.isNotBlank()) {
-                Text(
-                    text = "Hi, ${personalization.displayName} · ${personalization.coachingTone.label}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextMuted,
-                    modifier = Modifier.padding(top = 6.dp)
+                Note(
+                        if (audit.rulesReady) "✓ App protection running"
+                        else "App protection inactive"
                 )
+                Note(
+                        if (audit.connected) "✓ Filters connected"
+                        else "Video and address filters disconnected"
+                )
+                Note(
+                        if (audit.battery) "✓ Battery unrestricted"
+                        else "Battery restrictions may stop protection"
+                )
+                if (audit.hasOem)
+                        Note(
+                                if (state.runtime.autoStart) "Auto-start · confirmed by you"
+                                else "Check auto-start"
+                        )
+                if (!audit.exact) Note("Alarms may be delayed")
+                if (!message.isNullOrEmpty()) Note(message.orEmpty())
+                Button({ modal = "Access & battery" }) { Text("Review access") }
+                OutlinedButton({
+                    GuardRuntime.problem.value = null
+                    GuardRuntime.refresh(context)
+                }) { Text("Retry protection") }
             }
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // 1. IRCTC & Banking App Compatibility + Hybrid Mode Card
-        SectionPanel {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        item("locks") { LockControls(state, audit) }
+        item("reminders") {
+            Panel("Reminders") {
+                Toggle("Long visits", config.nudges) { on ->
+                    repo.settings { it.copy(nudges = on) }
+                }
+                Toggle("Evening recap", profile.dailyDigestEnabled) { on ->
+                    repo.settings { it.copy(profile = it.profile.copy(dailyDigestEnabled = on)) }
+                }
+                TextButton({ SystemGuardIntents.openNotificationSettings(context) }) {
+                    Text("Notification channels")
+                }
+            }
+        }
+        item("backups") { Panel { BackupPanel(state) } }
+        item("community") {
+            Panel("ECN initiative") {
                 Text(
-                    "IRCTC & Payment App Mode",
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
+                        text =
+                                "Developed under the Educational Committee of Naseerpur (ECN) to help students and young people stay focused, avoid algorithmic distractions, and build disciplined study habits — 100% free and ad-free.",
+                        style = type.bodySmall,
+                        color = colors.onSurfaceVariant
                 )
-                AssistantTipButton(
-                    contentDesc = "Help with IRCTC and Banking app compatibility",
-                    onClick = { onShowHelp(AssistantTopic.BANKING_COMPAT) }
-                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton({ context.openWeb("https://www.youtube.com/@ECNaseerpur") }) {
+                    Text("Community")
+                }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+        }
+        item("updates") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Releases()
+                OutlinedButton(
+                        onClick = {
+                            context.openWeb(
+                                    "https://github.com/quasimkhan/FocusGuard/issues/new?body=" +
+                                            Uri.encode(
+                                                    "Steps to reproduce\n\nExpected result\n\nWhat happened\n\nPlease remove private details before posting."
+                                            )
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                ) { Text("Report a bug") }
+            }
+        }
+        item("credit") {
             Text(
-                text = "FocusGuard hides its inspection scope from built-in banking & railway apps. For strict apps like IRCTC Rail Connect that detect any enabled Accessibility service, pause Accessibility temporarily below:",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextMuted
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            StatusLine("Usage Access (Fallback & Tracking)", audit.usageAccessGranted)
-            StatusLine("Display Over Other Apps", audit.overlayPermissionGranted)
-
-            if (!audit.usageAccessGranted || !audit.overlayPermissionGranted) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!audit.usageAccessGranted) {
-                        OutlinedButton(
-                            onClick = {
-                                SystemGuardIntents.openUsageAccessSettings(context)
-                                onRefreshAudit()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                        ) { Text("Allow Usage Access (Optional)") }
-                    }
-                    if (!audit.overlayPermissionGranted) {
-                        OutlinedButton(
-                            onClick = {
-                                SystemGuardIntents.openOverlayPermissionSettings(context)
-                                onRefreshAudit()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                        ) { Text("Allow Display Over Other Apps (Optional)") }
-                    }
-                }
-            } else {
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Keep app blocking active during Banking Pause",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = hybridFallback,
-                        onCheckedChange = {
-                            hybridFallback = it
-                            FocusPrefs.setHybridFallbackEnabled(context, it)
-                        }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            if (bankingPauseRemainingMs > 0L) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(
-                            text = "Banking / Travel Pause Active · ${formatDuration(bankingPauseRemainingMs)}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                        Text(
-                            text = if (audit.hybridGuardReady) {
-                                "Accessibility is paused for IRCTC/payments while Hybrid Shield keeps your blocked apps guarded."
-                            } else {
-                                "Accessibility is paused so you can complete your railway or payment session."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
-                        )
-                        Button(
-                            onClick = {
-                                FocusPrefs.clearBankingPause(context)
-                                onBankingPauseChanged()
-                                if (!audit.accessibilityAlive) {
-                                    SystemGuardIntents.openAccessibilitySettings(context)
-                                }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                        ) {
-                            Text(if (audit.accessibilityAlive) "End Pause" else "Restore App & Screen Guard")
-                        }
-                    }
-                }
-            } else {
-                val canPauseNow = lockState == FocusPrefs.LOCK_UNLOCKED || allowPauseInStrict
-                if (!canPauseNow) {
-                    Text(
-                        text = "Disabled while Strict Focus Lock is ON (you can opt in inside Personalize).",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(10, 15, 30).forEach { mins ->
-                            OutlinedButton(
-                                onClick = {
-                                    requestConfirmation(
-                                        "Pause Guard for ${mins}m?",
-                                        "Accessibility turns off cleanly so IRCTC & banking apps run smoothly. " +
-                                            if (audit.hybridGuardReady) "Hybrid Shield will keep blocking distracting apps."
-                                            else "We'll remind you to turn Guard back ON after ${mins}m.",
-                                        "Pause ${mins}m"
-                                    ) {
-                                        FocusPrefs.startBankingPause(context, mins)
-                                        onBankingPauseChanged()
+                    text = "Developed by Quasim.",
+                    modifier =
+                            Modifier.fillMaxWidth()
+                                    .clickable {
+                                        context.openWeb("https://linkedin.com/in/quasimkhan")
                                     }
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 46.dp)
-                            ) {
-                                Text("Pause ${mins}m", fontSize = 12.sp, maxLines = 1)
-                            }
-                        }
+                                    .padding(vertical = 12.dp),
+                    style = type.labelSmall.copy(fontSize = 11.sp, letterSpacing = 0.6.sp),
+                    color = colors.onSurfaceVariant.copy(alpha = 0.55f),
+                    textAlign = TextAlign.Center
+            )
+        }
+    }
+    if (modal.isNotEmpty())
+            Sheet(modal, { modal = "" }) {
+                if (modal == "Profile") {
+                    ProfileFields(profile, "Save profile") { p ->
+                        repo.settings { it.copy(profile = p) }
+                        modal = ""
+                    }
+                } else {
+                    PermissionSetupScreen(state, audit)
+                }
+            }
+}
+
+@Composable
+private fun LockControls(state: FocusState, audit: PermissionAudit) {
+    val repo = LocalContext.current.repo
+    val live = state.runtime
+    val config = state.settings
+    val now =
+            liveNow(
+                    live.unlocking != null ||
+                            live.recovering != null ||
+                            live.session?.locked == true ||
+                            live.banking != null
+            )
+    val context = LocalContext.current
+    val requestAdmin = rememberAdminRequest()
+    var confirm by rememberSaveable { mutableStateOf("") }
+    val continuous = remember(config.windows) { ScheduleSlotEvaluator.continuous(config.windows) }
+    Panel(
+            "Strict Lock",
+            "Protects rules during the lock and its cooldown. You can always request unlock. Other timers and study hours finish independently. System and emergency controls remain available."
+    ) {
+        if (!live.strict) {
+            Text("Unlock wait · ${config.cooldown} min")
+            Choices {
+                listOf(5, 15, 60, 180, 1440).forEach { minutes ->
+                    Option("$minutes min", config.cooldown == minutes, !state.locked(now)) {
+                        repo.settings { it.copy(cooldown = minutes) }
                     }
                 }
             }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // 2. Protection Health Card
-        SectionPanel {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Protection Health",
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                AssistantTipButton(
-                    contentDesc = "Help with protection health",
-                    onClick = { onShowHelp(AssistantTopic.SYSTEM_ARMOR) }
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            StatusLine(
-                label = "App & Screen Guard",
-                active = audit.accessibilityAlive,
-                activeLabel = "ON",
-                inactiveLabel = if (audit.isAccessibilityDisconnectedWarning) "RECONNECT" else "OFF"
-            )
-            StatusLine("Website Blocker", vpnActive && vpnTunnelRunning)
-            StatusLine("Uninstall Protection", audit.deviceAdminActive)
-            StatusLine("Background Protection", audit.batteryUnrestricted)
-
-            if (audit.isAccessibilityDisconnectedWarning) {
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { SystemGuardIntents.openAccessibilitySettings(context) },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
-                ) { Text("Toggle App & Screen Guard Off/On to Reconnect") }
-            }
-
-            if (audit.oemAutoStartSupported) {
-                Spacer(modifier = Modifier.height(10.dp))
-                if (audit.oemAutoStartAcknowledged) {
-                    OutlinedButton(
-                        onClick = onEnableAutoStart,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Check Auto-Start in Phone Settings") }
-                } else {
-                    Button(
-                        onClick = onEnableAutoStart,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Allow Start After Phone Restart") }
+            Toggle(
+                    "Allow banking pause during lock",
+                    config.profile.allowBankingPauseDuringStrictLock
+            ) { on ->
+                repo.settings {
+                    it.copy(profile = it.profile.copy(allowBankingPauseDuringStrictLock = on))
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                "While your protection or lock mode is running, FocusGuard stops force-stops, data resets, and accidental uninstalls.",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextMuted
-            )
-
-            if (!audit.deviceAdminActive) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        SystemGuardIntents.openDeviceAdminPrompt(
-                            context,
-                            "Helps prevent accidental or impulsive removal of FocusGuard while your focus lock is active."
-                        )
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Turn On Uninstall Protection") }
+            Button(
+                    { confirm = "Start Strict Lock" },
+                    enabled = config.master && live.banking == null
+            ) { Text("Start Strict Lock") }
+        } else if (live.unlocking == null) {
+            Button({ repo.update { s, t -> s.requestUnlock(t) } }) {
+                Text("Request unlock · ${config.cooldown} min")
             }
-
-            if (!audit.batteryUnrestricted) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Button(
-                    onClick = onEnableUnrestrictedBattery,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) { Text("Allow Background Running") }
-            }
+        } else {
+            Text("Unlocks in ${timerText(live.unlocking.remaining(now,true))}")
+            TextButton({
+                repo.update { s, _ -> s.copy(runtime = s.runtime.copy(unlocking = null)) }
+            }) { Text("Cancel unlock") }
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // 3. Strict Focus Lock Card
-        SectionPanel {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Strict Focus Lock",
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                AssistantTipButton(
-                    contentDesc = "Help with Strict Focus Lock",
-                    onClick = { onShowHelp(AssistantTopic.STRICT_LOCK) }
-                )
-            }
-            Spacer(modifier = Modifier.height(6.dp))
-
-            when (lockState) {
-                FocusPrefs.LOCK_UNLOCKED -> {
-                    Text(
-                        "Locks all your FocusGuard protections, force-stops, uninstalls, and clock changes. To unlock later, you must wait out your chosen Wait Timer.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
+        if (state.active(now))
+                Note(if (continuous) "Study hours cover the full week" else "Study hours active")
+        if (!config.master) Note("Turn protection on to start Strict Lock.")
+        else if (live.banking != null && !live.strict)
+                Note("End the banking pause to start Strict Lock.")
+        if (live.session?.locked == true)
+                Note("Session locked · ${timerText(live.session.timer.remaining(now))}")
+        if (live.recovering != null) {
+            val remaining = live.recovering.remaining(now, true)
+            Note(
+                    if (remaining == 0L && state.fixed)
+                            "Recovery ready. Finish the active locks to release study hours."
+                    else "Schedule recovery · ${timerText(remaining)}"
+            )
+            TextButton({
+                repo.update { s, _ -> s.copy(runtime = s.runtime.copy(recovering = null)) }
+            }) { Text("Cancel recovery") }
+        } else if (state.active(now))
+                OutlinedButton({ confirm = "Recover schedules" }) { Text("Recover schedules") }
+        HorizontalDivider()
+        Heading("Uninstall protection", UninstallProtection.explanation)
+        if (audit.admin) {
+            StatusLabel("Device admin active", true)
+            if (state.locked(now))
+                    Note("Finish active locks to remove here. Android Settings remains available.")
+            else
+                    TextButton({ confirm = "Remove uninstall protection" }) {
+                        Text("Deactivate device admin")
+                    }
+        } else {
+            StatusLabel("Uninstall protection off", false)
+            OutlinedButton(requestAdmin) { Text("Enable protection") }
+        }
+        HorizontalDivider()
+        Heading(
+                "Banking and Travel Pause",
+                "Some banks, payment apps and IRCTC reject any active Accessibility service. A 15-minute pause disconnects it. App rules keep working with Usage Access and display permission. Reconnect manually after the reminder."
+        )
+        if (live.banking != null) {
+            Text(timerText(live.banking.remaining(now)))
+            TextButton({
+                repo.update { s, _ -> s.copy(runtime = s.runtime.copy(banking = null)) }
+            }) { Text("End pause") }
+        } else {
+            if (!audit.display || !audit.usage)
+                    Note(
+                            "Grant Usage Access and display permission first to keep app rules active."
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val presetsPerRow =
-                            if (maxWidth < 370.dp || LocalDensity.current.fontScale > 1.25f) 3
-                            else presets.size
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            presets.chunked(presetsPerRow).forEach { rowPresets ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    rowPresets.forEach { (mins, label) ->
-                                        val isSelected = selectedMinutes == mins
-                                        if (isSelected) {
-                                            Button(
-                                                onClick = { selectedMinutes = mins },
-                                                shape = RoundedCornerShape(10.dp),
-                                                modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                                                contentPadding = PaddingValues(horizontal = 4.dp)
-                                            ) { Text(label, fontSize = 12.sp) }
-                                        } else {
-                                            OutlinedButton(
-                                                onClick = { selectedMinutes = mins },
-                                                shape = RoundedCornerShape(10.dp),
-                                                modifier = Modifier.weight(1f).heightIn(min = 46.dp),
-                                                contentPadding = PaddingValues(horizontal = 4.dp)
-                                            ) { Text(label, fontSize = 12.sp) }
+            OutlinedButton(
+                    { confirm = "Pause Accessibility" },
+                    enabled = !live.strict || config.profile.allowBankingPauseDuringStrictLock
+            ) { Text("Pause for 15 minutes") }
+        }
+    }
+    if (confirm.isNotEmpty())
+            Sheet(confirm, { confirm = "" }) {
+                Text(
+                        when (confirm) {
+                            "Start Strict Lock" ->
+                                    "You’ll need to wait ${config.cooldown} minutes after requesting unlock before you can weaken app rules."
+                            "Remove uninstall protection" ->
+                                    "Android will no longer ask you to deactivate FocusGuard before uninstalling."
+                            "Recover schedules" ->
+                                    "Suspend all study windows after 15 minutes and any remaining locks. Your windows will be saved."
+                            else ->
+                                    "Disconnect Accessibility for payments or travel. Re-enable it manually after 15 minutes. Without display access, app protection will be limited."
+                        }
+                )
+                val starting = confirm == "Start Strict Lock"
+                if (starting) ProtectionOffer(audit.admin)
+                Button(
+                        {
+                            val action = confirm
+                            confirm = ""
+                            if (action == "Remove uninstall protection")
+                                    UninstallProtection.remove(context)
+                            else
+                                    repo.update { s, t ->
+                                        when (action) {
+                                            "Start Strict Lock" ->
+                                                    if (!s.settings.master ||
+                                                                    s.runtime.banking != null
+                                                    )
+                                                            s
+                                                    else
+                                                            s.copy(
+                                                                    runtime =
+                                                                            s.runtime.copy(
+                                                                                    strict = true
+                                                                            )
+                                                            )
+                                            "Recover schedules" -> s.recover(t)
+                                            else -> s.pauseBanking(t)
                                         }
                                     }
-                                }
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            requestConfirmation(
-                                "Lock FocusGuard now?",
-                                "All shields, blocked apps, and uninstall protection will stay locked until a $selectedMinutes-minute Wait Timer finishes.",
-                                "Lock FocusGuard"
-                            ) {
-                                FocusPrefs.engageStrictLock(context, selectedMinutes)
-                                onLockStateChanged()
-                            }
                         },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Turn On Strict Focus Lock", fontWeight = FontWeight.Bold) }
-                }
-
-                FocusPrefs.LOCK_ENGAGED -> {
-                    val configuredMins = FocusPrefs.getConfiguredCooldownMinutes(context)
+                        Modifier.fillMaxWidth()
+                ) {
                     Text(
-                        "Strict Focus Lock is ON. You can still add more apps or websites, but nothing can be turned off or uninstalled until a $configuredMins-minute Wait Timer completes.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
+                            if (starting && !audit.admin) "Start without uninstall protection"
+                            else "Confirm",
+                            textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
-                        onClick = {
-                            FocusPrefs.requestUnlock(context)
-                            onLockStateChanged()
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Start Wait Timer (${configuredMins}m)") }
                 }
-
-                FocusPrefs.LOCK_COOLING_DOWN -> {
-                    Text(
-                        "Wait Timer running. Protection stays locked until the countdown reaches 00:00:00:",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextMuted
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = formatDuration(remainingMs),
-                        fontSize = 32.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        color = AccentCyan
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            FocusPrefs.cancelUnlockRequest(context)
-                            onLockStateChanged()
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) { Text("Cancel Wait Timer & Keep Locked") }
-                }
+                TextButton({ confirm = "" }) { Text("Cancel") }
             }
+}
+
+private fun Context.openWeb(url: String) {
+    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }.onFailure {
+        repo.error.value = "No browser available."
+    }
+}
+
+@Composable
+private fun Releases() {
+    val context = LocalContext.current
+    var result by remember { mutableStateOf<UpdateCheckResult?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Panel("Releases") {
+        when (val value = result) {
+            is UpdateCheckResult.UpdateAvailable ->
+                    TextButton({ context.openWeb(value.update.downloadUrl) }) {
+                        Text("Open ${value.update.latestTag}")
+                    }
+            is UpdateCheckResult.UpToDate -> Note("Up to date · ${value.currentVersion}")
+            is UpdateCheckResult.Error ->
+                    Note("Update unavailable. Check your connection and try again.")
+            null -> Note("Check public releases on GitHub")
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // 4. ECN Community Card
-        SectionPanel {
-            Text(text = "Educational Committee of Naseerpur", fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "ECN INITIATIVE · COMMUNITY & STUDENT WELFARE",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                color = AccentEmerald,
-                letterSpacing = 0.8.sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = "Built under the Educational Committee of Naseerpur (ECN) to help students and youth reclaim deep focus, protect their time from distracting feeds, and build disciplined study habits — 100% free and ad-free.",
-                fontSize = 12.sp,
-                color = TextMuted,
-                lineHeight = 17.sp
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(thickness = 0.5.dp, color = HairlineBorder)
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ContactChip(label = "YouTube Channel", modifier = Modifier.weight(1f)) {
-                        runCatching { uriHandler.openUri("https://www.youtube.com/@ECNaseerpur") }
+        OutlinedButton(
+                {
+                    busy = true
+                    scope.launch {
+                        result = UpdateChecker.checkForUpdate(context, true)
+                        busy = false
                     }
-                    ContactChip(label = "FocusGuard Website", modifier = Modifier.weight(1f)) {
-                        runCatching { uriHandler.openUri("https://quasimkhan.github.io/FocusGuard/") }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ContactChip(label = "Share FocusGuard", modifier = Modifier.weight(1f)) {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(
-                                Intent.EXTRA_SUBJECT,
-                                "FocusGuard — Educational Committee of Naseerpur (ECN)"
-                            )
-                            putExtra(
-                                Intent.EXTRA_TEXT,
-                                "Stay focused and block YouTube Shorts, Reels & distractions with FocusGuard (by Educational Committee of Naseerpur):\nhttps://quasimkhan.github.io/FocusGuard"
-                            )
-                        }
-                        runCatching {
-                            context.startActivity(Intent.createChooser(shareIntent, "Share FocusGuard"))
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // 5. App Updates & Support Card
-        SectionPanel {
-            Text("App Updates & Support", fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(8.dp))
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val stackButtons = maxWidth < 380.dp || LocalDensity.current.fontScale > 1.25f
-                if (stackButtons) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
-                            onClick = { reportIssue() },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) { Text("Report a problem") }
-                        OutlinedButton(
-                            onClick = { checkForUpdates() },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) {
-                            Text(if (isCheckingUpdate) "Checking for updates…" else "Check for updates")
-                        }
-                    }
-                } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { reportIssue() },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) { Text("Report bug") }
-                        OutlinedButton(
-                            onClick = { checkForUpdates() },
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                        ) {
-                            Text(if (isCheckingUpdate) "Checking…" else "Check updates")
-                        }
-                    }
-                }
-            }
-
-            if (updateStatusText != null) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(text = updateStatusText ?: "", fontSize = 12.sp, color = AccentEmerald)
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider(thickness = 0.5.dp, color = HairlineBorder)
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = "100% On-Device · Zero Cloud Tracking",
-                fontSize = 11.sp,
-                color = TextMuted,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ContactChip(label = "GitHub", modifier = Modifier.weight(1f)) {
-                        runCatching { uriHandler.openUri("https://github.com/quasimkhan/FocusGuard") }
-                    }
-                    ContactChip(label = "Email", modifier = Modifier.weight(1f)) {
-                        val mail = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:quasimdotdev@gmail.com"))
-                        runCatching { context.startActivity(mail) }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ContactChip(label = "X", modifier = Modifier.weight(1f)) {
-                        runCatching { uriHandler.openUri("https://x.com/quasimdotdev") }
-                    }
-                    ContactChip(label = "LinkedIn", modifier = Modifier.weight(1f)) {
-                        runCatching { uriHandler.openUri("https://linkedin.com/in/quasimkhan") }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-        Text(
-            text = "FocusGuard v$installedVersion",
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.labelSmall,
-            color = TextMuted.copy(alpha = 0.7f)
-        )
-        Text(
-            text = "Developed by Quasim.™",
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.labelSmall,
-            color = TextMuted.copy(alpha = 0.55f)
-        )
-        Spacer(modifier = Modifier.height(18.dp))
+                },
+                enabled = !busy
+        ) { Text(if (busy) "Checking…" else "Check for updates") }
     }
 }

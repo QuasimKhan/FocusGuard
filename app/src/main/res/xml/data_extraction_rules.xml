@@ -1,0 +1,8 @@
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="file" path="portable.json" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="file" path="portable.json" />
+    </device-transfer>
+</data-extraction-rules>

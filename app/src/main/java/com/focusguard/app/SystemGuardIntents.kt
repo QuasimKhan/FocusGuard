@@ -15,7 +15,7 @@ import android.view.accessibility.AccessibilityManager
 object SystemGuardIntents {
 
     fun isAccessibilityEnabledInSystem(context: Context): Boolean {
-        if (FocusAccessibilityService.isConnected) return true
+        if (GuardRuntime.connected.value) return true
         val expectedComponent = ComponentName(context, FocusAccessibilityService::class.java)
         val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
         val enabledInManager = am?.getEnabledAccessibilityServiceList(
@@ -43,7 +43,7 @@ object SystemGuardIntents {
     }
 
     fun isBatteryUnrestricted(context: Context): Boolean {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
         return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 
@@ -73,13 +73,12 @@ object SystemGuardIntents {
         return safeStartActivity(context, alarmIntent, fallbackIntent = appInfoIntent(context))
     }
 
-    fun openDeviceAdminPrompt(context: Context, explanation: String): Boolean {
+    fun deviceAdminIntent(context: Context): Intent {
         val adminComponent = ComponentName(context, FocusDeviceAdminReceiver::class.java)
-        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+        return Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
             putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
-            putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, explanation)
+            putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, UninstallProtection.explanation)
         }
-        return safeStartActivity(context, intent, fallbackIntent = Intent(Settings.ACTION_SECURITY_SETTINGS))
     }
 
     fun openVpnSettings(context: Context): Boolean =
@@ -89,28 +88,33 @@ object SystemGuardIntents {
             fallbackIntent = Intent(Settings.ACTION_WIRELESS_SETTINGS)
         )
 
-    fun openUnrestrictedBatterySettings(context: Context) {
-        val pkgUri = Uri.parse("package:${context.packageName}")
-        val directPrompt =
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkgUri).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-        if (safeStartActivity(context, directPrompt, fallbackIntent = null)) return
+    private fun startSystemPanel(context: Context, intent: Intent): Boolean = try {
+        // Starting an activity can succeed even when package visibility filters resolveActivity.
+        if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+        true
+    } catch (_: RuntimeException) {
+        false
+    }
 
-        if (safeStartActivity(
-                context,
-                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-                fallbackIntent = appInfoIntent(context)
-            )
-        ) return
-        openAppInfo(context)
+    enum class BatteryPanel { REQUEST, APP_DETAILS, LIST, UNAVAILABLE }
+
+    fun openUnrestrictedBatterySettings(context: Context): BatteryPanel {
+        val granted = runCatching { isBatteryUnrestricted(context) }.getOrDefault(false)
+        return chooseBatteryPanel(context, granted) { startSystemPanel(context,it) }
+    }
+
+    internal fun chooseBatteryPanel(context: Context, granted: Boolean, launch: (Intent) -> Boolean): BatteryPanel {
+        if (!granted && launch(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.fromParts("package", context.packageName, null)))) return BatteryPanel.REQUEST
+        if (launch(appInfoIntent(context))) return BatteryPanel.APP_DETAILS
+        if (launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) return BatteryPanel.LIST
+        return BatteryPanel.UNAVAILABLE
     }
 
     fun supportsOemAutoStart(context: Context): Boolean {
-        return getOemAutoStartIntents().any { intent ->
-            context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) !=
-                    null
-        }
+        return getOemAutoStartIntents().isNotEmpty() ||
+            context.packageManager.hasSystemFeature("com.samsung.feature.samsung_experience_mobile")
     }
 
     fun openAutoStartSettings(context: Context) {
@@ -201,7 +205,7 @@ object SystemGuardIntents {
                                     )
                             )
         }
-        if ("oppo" in brand || "realme" in brand) {
+        if ("oppo" in brand || "realme" in brand || "oneplus" in brand) {
             list +=
                     Intent().setComponent(
                                     ComponentName(
@@ -251,6 +255,8 @@ object SystemGuardIntents {
                                     )
                             )
         }
+        if ("samsung" in brand) list += Intent().setComponent(ComponentName(
+            "com.samsung.android.lool","com.samsung.android.sm.battery.ui.BatteryActivity"))
         return list
     }
 }

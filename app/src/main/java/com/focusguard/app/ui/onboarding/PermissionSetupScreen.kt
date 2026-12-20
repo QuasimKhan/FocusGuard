@@ -1,494 +1,153 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 package com.focusguard.app
 
-import android.Manifest
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
-import android.net.VpnService
+import android.content.Intent
+import android.os.SystemClock
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.*
+import kotlinx.coroutines.*
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.app.ActivityCompat
 
 @Composable
-fun PermissionSetupScreen(
-    audit: PermissionAudit,
-    isRecoveryMode: Boolean,
-    onRefreshAudit: () -> Unit,
-    onSetupComplete: () -> Unit
-) {
-    val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
-    var activeHelpTopic by remember { mutableStateOf<AssistantTopic?>(null) }
-    var showRestrictedGuide by remember { mutableStateOf(false) }
-
-    val notificationLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) {
-        onRefreshAudit()
-    }
-
-    val vpnLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        VpnConsentGate.onAuthorizationResult(result.resultCode, Activity.RESULT_OK) {
-            FocusPrefs.setVpnEnabled(context, true)
-            val authorizationGranted = runCatching { VpnService.prepare(context) == null }.getOrDefault(false)
-            if (VpnStartupPolicy.shouldStart(
-                    masterActive = FocusPrefs.isMasterActive(context),
-                    vpnConfigured = FocusPrefs.isVpnEnabled(context),
-                    authorizationGranted = authorizationGranted
-                )
-            ) {
-                runCatching {
-                    context.startForegroundService(
-                        android.content.Intent(context, DnsVpnService::class.java)
-                    )
-                }
-            }
-            onRefreshAudit()
-        }
-    }
-
-    val progress = if (audit.totalMandatorySteps > 0) {
-        audit.completedMandatorySteps.toFloat() / audit.totalMandatorySteps.toFloat()
-    } else 1f
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FocusGuardMark(size = 38.dp)
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isRecoveryMode) "Restore App Protection" else "Quick Phone Setup",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = TextPrimary
-                )
-                Text(
-                    text = "${audit.completedMandatorySteps} of ${audit.totalMandatorySteps} essential steps ready",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextMuted
-                )
-            }
-            AssistantTipButton(
-                contentDesc = "Help with phone permissions",
-                onClick = { activeHelpTopic = AssistantTopic.SETUP_OVERVIEW }
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(50)),
-            trackColor = MaterialTheme.colorScheme.surfaceVariant
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-
-        if (isRecoveryMode) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "App & Screen Guard was turned off. Turn it back on below so FocusGuard can protect your focus again.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            // Step 1: App & Screen Guard (Accessibility)
-            SetupStepCard(
-                stepNumber = 1,
-                title = "App & Screen Guard",
-                description = "Lets FocusGuard pause blocked apps, exit Shorts & Reels, and protect your locks.",
-                statusText = when {
-                    audit.accessibilityServiceConnected -> "Ready"
-                    audit.accessibilityEnabledInSystem -> "Connecting…"
-                    else -> "Needed"
-                },
-                isComplete = audit.accessibilityReady,
-                onHelpClick = { activeHelpTopic = AssistantTopic.APP_GUARD }
-            ) {
-                if (!audit.accessibilityReady) {
-                    Button(
-                        onClick = { SystemGuardIntents.openAccessibilitySettings(context) },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) {
-                        Text("Turn On App & Screen Guard")
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        TextButton(
-                            onClick = { showRestrictedGuide = !showRestrictedGuide },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                if (showRestrictedGuide) "Hide sideload help"
-                                else "Switch greyed out or says 'Restricted setting'?"
-                            )
-                        }
-                        AnimatedVisibility(visible = showRestrictedGuide) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = "How to unlock Restricted Setting:",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = "1. Tap 'Open App Info' below.\n2. Tap the 3 dots in the top-right corner.\n3. Tap 'Allow restricted settings', then come back here.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextMuted
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    OutlinedButton(
-                                        onClick = { SystemGuardIntents.openAppInfo(context) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                                    ) { Text("Open App Info") }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Step 2: Background Protection (Battery)
-            SetupStepCard(
-                stepNumber = 2,
-                title = "Background Protection",
-                description = "Keeps FocusGuard awake so your study blocks never turn off unexpectedly.",
-                statusText = if (audit.batteryUnrestricted) "Ready" else "Needed",
-                isComplete = audit.batteryUnrestricted,
-                onHelpClick = { activeHelpTopic = AssistantTopic.SYSTEM_ARMOR }
-            ) {
-                if (!audit.batteryUnrestricted) {
-                    Button(
-                        onClick = { SystemGuardIntents.openUnrestrictedBatterySettings(context) },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) {
-                        Text("Allow Background Running")
-                    }
-                }
-            }
-
-            // Step 3: Uninstall Protection (Device Admin)
-            SetupStepCard(
-                stepNumber = 3,
-                title = "Uninstall Protection",
-                description = "Adds an extra safety lock so FocusGuard is harder to remove impulsively.",
-                statusText = if (audit.deviceAdminActive) "Ready" else "Needed",
-                isComplete = audit.deviceAdminActive,
-                onHelpClick = { activeHelpTopic = AssistantTopic.STRICT_LOCK }
-            ) {
-                if (!audit.deviceAdminActive) {
-                    Button(
-                        onClick = {
-                            SystemGuardIntents.openDeviceAdminPrompt(
-                                context,
-                                "Helps prevent accidental or impulsive removal of FocusGuard while your focus lock is active."
-                            )
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) {
-                        Text("Turn On Uninstall Protection")
-                    }
-                }
-            }
-
-            // Step 4: Focus Alerts & Exact Timers
-            SetupStepCard(
-                stepNumber = 4,
-                title = "Alerts & Study Timers",
-                description = "Lets FocusGuard start your Daily Study Hours right on time and notify you.",
-                statusText = if (audit.alertsAndTimersReady) "Ready" else "Needed",
-                isComplete = audit.alertsAndTimersReady,
-                onHelpClick = { activeHelpTopic = AssistantTopic.DAILY_STUDY_HOURS }
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!audit.notificationsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        val askedBefore = FocusPrefs.wasNotificationPermissionAsked(context)
-                        val shouldShowRationale = activity != null &&
-                            ActivityCompat.shouldShowRequestPermissionRationale(
-                                activity,
-                                Manifest.permission.POST_NOTIFICATIONS
-                            )
-                        val openSettingsDirectly = askedBefore && !shouldShowRationale
-                        Button(
-                            onClick = {
-                                if (openSettingsDirectly) {
-                                    SystemGuardIntents.openNotificationSettings(context)
-                                } else {
-                                    FocusPrefs.markNotificationPermissionAsked(context)
-                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) {
-                            Text(
-                                if (openSettingsDirectly) "Allow Alerts in Phone Settings"
-                                else "Allow Focus Alerts"
-                            )
-                        }
-                    }
-                    if (!audit.exactAlarmsGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        Button(
-                            onClick = { SystemGuardIntents.openExactAlarmSettings(context) },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) {
-                            Text("Allow Exact Study Timers")
-                        }
-                    }
-                }
-            }
-
-            // Step 5 (OEM only): Auto-Start
-            if (audit.oemAutoStartSupported) {
-                SetupStepCard(
-                    stepNumber = 5,
-                    title = "Start After Phone Restart",
-                    description = "Your phone maker requires Auto-Start to keep Study Hours active after reboot.",
-                    statusText = if (audit.oemAutoStartAcknowledged) "Ready" else "Needed",
-                    isComplete = audit.oemAutoStartAcknowledged,
-                    onHelpClick = { activeHelpTopic = AssistantTopic.SYSTEM_ARMOR }
-                ) {
-                    if (!audit.oemAutoStartAcknowledged) {
-                        Button(
-                            onClick = {
-                                FocusPrefs.setAutoStartAcknowledged(context, true)
-                                SystemGuardIntents.openAutoStartSettings(context)
-                                onRefreshAudit()
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                        ) {
-                            Text("Open Phone Auto-Start Settings")
-                        }
-                    }
-                }
-            }
-
-            // Optional: Website & Adult Blocker
-            SetupStepCard(
-                stepNumber = audit.totalMandatorySteps + 1,
-                title = "Website & Adult Blocker (Optional)",
-                description = "Blocks adult sites and distracting domains privately on your phone. You can also turn this on later.",
-                statusText = if (audit.vpnPrepared) "Ready" else "Optional",
-                isComplete = audit.vpnPrepared,
-                onHelpClick = { activeHelpTopic = AssistantTopic.WEB_BLOCKER }
-            ) {
-                if (!audit.vpnPrepared) {
-                    OutlinedButton(
-                        onClick = {
-                            val prep = runCatching { VpnService.prepare(context) }.getOrNull()
-                            if (prep != null) {
-                                vpnLauncher.launch(prep)
-                            } else {
-                                FocusPrefs.setVpnEnabled(context, true)
-                                runCatching {
-                                    context.startForegroundService(
-                                        android.content.Intent(context, DnsVpnService::class.java)
-                                    )
-                                }
-                                onRefreshAudit()
-                            }
-                        },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    ) {
-                        Text("Turn On Website Blocker Now")
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(6.dp))
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        val canComplete = if (isRecoveryMode) audit.accessibilityReady else audit.allMandatoryGranted
-        Button(
-            onClick = {
-                FocusPrefs.setOnboardingCompleted(context, true)
-                onSetupComplete()
-            },
-            enabled = canComplete,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp)
-        ) {
-            Text(
-                text = if (canComplete) {
-                    if (isRecoveryMode) "Return to FocusGuard" else "Finish Setup & Enter App"
-                } else if (isRecoveryMode) {
-                    "Turn On App & Screen Guard above to continue"
+private fun AccessRow(label: String, granted: Boolean, why: String, status: String = "", open: () -> Unit) {
+    val tint = if (granted) colors.primary else colors.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+        .clickable(role = Role.Button,onClickLabel = if (granted) "Manage" else "Set up", onClick = open)
+        .padding(vertical = 6.dp),verticalAlignment = Alignment.CenterVertically) {
+        Canvas(Modifier.size(32.dp)) {
+            drawCircle(tint.copy(alpha = .1f))
+            val s = size.width
+            val line = Stroke(2.dp.toPx(),cap = StrokeCap.Round,join = StrokeJoin.Round)
+            val symbol = Path().apply {
+                if (granted) {
+                    moveTo(.27f*s,.5f*s); lineTo(.44f*s,.67f*s); lineTo(.73f*s,.35f*s)
                 } else {
-                    "Complete the ${audit.totalMandatorySteps - audit.completedMandatorySteps} remaining step(s) above"
-                },
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold
-            )
+                    moveTo(.42f*s,.31f*s); lineTo(.61f*s,.5f*s); lineTo(.42f*s,.69f*s)
+                }
+            }
+            drawPath(symbol,tint,style = line)
         }
-    }
-
-    activeHelpTopic?.let { topic ->
-        AssistantHelpSheet(topic = topic, onDismiss = { activeHelpTopic = null })
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(label,style = type.titleMedium)
+            Text(status.ifBlank { if (granted) "Allowed" else "Set up" },color = tint,style = type.bodyMedium)
+        }
+        Info(label,why)
     }
 }
 
 @Composable
-private fun SetupStepCard(
-    stepNumber: Int,
-    title: String,
-    description: String,
-    statusText: String,
-    isComplete: Boolean,
-    onHelpClick: () -> Unit,
-    actionContent: @Composable () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = PanelBg,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isComplete) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f) else HairlineBorder
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isComplete) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer
-                    }
-                ) {
-                    Text(
-                        text = "$stepNumber",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isComplete) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+fun PermissionSetupScreen(state: FocusState, audit: PermissionAudit) {
+    val context = LocalContext.current
+    val repo = context.repo
+    val live = state.runtime
+    val requestAdmin = rememberAdminRequest()
+    var awaiting by rememberSaveable { mutableStateOf(false) }
+    var returned by rememberSaveable { mutableStateOf(false) }
+    var batteryHint by rememberSaveable { mutableStateOf("") }
+    var restrictedHelp by rememberSaveable { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) {
+        if (awaiting) { returned = true; awaiting = false }
+        onPauseOrDispose { GuardRuntime.repairUntil = SystemClock.elapsedRealtime()+120000L }
+    }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (!allowed) repo.error.value = "Notifications are off. You can allow them in App info."
+    }
+    fun checkPanel(opened: Boolean) {
+        if (!opened) repo.error.value = "This screen is unavailable. Check FocusGuard in Android Settings."
+    }
+    with(SystemGuardIntents) {
+        Panel {
+            val ready = audit.usage && (audit.display || audit.connected)
+            Text("App rules",style = type.titleLarge)
+            StatusLabel(if (ready) "Access granted" else "Needs attention",ready)
+            AccessRow("Usage Access",audit.usage,"Identifies the app in front for rules, study hours and screen time. We skip essential apps and known payment and railway apps.",
+                if (audit.usage) "Allowed" else "Detect app use") { checkPanel(openUsageAccessSettings(context)) }
+            HorizontalDivider(color = colors.outlineVariant)
+            AccessRow("Display over apps",audit.display,"Shows a focus screen over apps you choose. This keeps rules working during Banking and Travel Pause.",
+                if (audit.display) "Allowed" else "Show the block screen") { checkPanel(openOverlayPermissionSettings(context)) }
+        }
+        Panel("Background activity") {
+            AccessRow("Battery",audit.battery,"Allow background use to keep app rules and timers running. If you see App info, open Battery or App battery usage and choose Unrestricted. Manufacturer startup controls are separate.",
+                if (audit.battery) "Unrestricted" else "Allow unrestricted use") {
+                batteryHint = when (openUnrestrictedBatterySettings(context)) {
+                    SystemGuardIntents.BatteryPanel.REQUEST -> ""
+                    SystemGuardIntents.BatteryPanel.APP_DETAILS -> "Open Battery in App info and choose Unrestricted."
+                    SystemGuardIntents.BatteryPanel.LIST -> "Choose All apps, then FocusGuard and Don’t optimize."
+                    SystemGuardIntents.BatteryPanel.UNAVAILABLE -> "Open Android Settings, Apps, FocusGuard, then Battery."
                 }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (isComplete) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    }
-                ) {
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isComplete) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onTertiaryContainer
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+            }
+            if (!audit.battery && batteryHint.isNotEmpty()) Note(batteryHint)
+            if (audit.hasOem) {
+                HorizontalDivider(color = colors.outlineVariant)
+                AccessRow("Auto-start",false,"Allow background startup in your phone’s app manager. On Samsung, exclude FocusGuard from sleeping apps. Android cannot report this switch.",
+                    if (live.autoStart) "Confirmed by you" else "Check on device") {
+                    awaiting = true
+                    openAutoStartSettings(context)
                 }
-                AssistantTipButton(contentDesc = "Help for $title", onClick = onHelpClick)
+                if (returned || live.autoStart) Toggle("I allowed startup",live.autoStart) { confirmed ->
+                    repo.update { s,_ -> s.copy(runtime = s.runtime.copy(autoStart = confirmed)) }
+                }
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextMuted
-            )
-            if (!isComplete) {
-                Spacer(modifier = Modifier.height(10.dp))
+            if (Build.VERSION.SDK_INT >= 31) {
+                HorizontalDivider(color = colors.outlineVariant)
+                AccessRow("Exact alarms",audit.exact,"Android may delay timer and study alerts while asleep without this permission.",
+                    if (audit.exact) "Allowed" else "Keep timers precise") { checkPanel(openExactAlarmSettings(context)) }
             }
-            actionContent()
+        }
+        Panel("Optional tools","Turn on website protection in Block → Web to request VPN consent. Only one VPN can be active at a time.") {
+            AccessRow("Notifications",audit.alerts,"See the live timer, schedule changes and reminders. You can mute each type separately.",
+                if (audit.alerts) "Allowed" else "Timer and alerts") {
+                if (Build.VERSION.SDK_INT >= 33 && !audit.alerts && !live.askedAlerts) {
+                    repo.update { s,_ -> s.copy(runtime = s.runtime.copy(askedAlerts = true)) }
+                    request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else checkPanel(openNotificationSettings(context))
+            }
+            HorizontalDivider(color = colors.outlineVariant)
+            AccessRow("Accessibility",audit.connected,"Checks Shorts, Reels and visible browser addresses. Some banks and IRCTC reject any enabled service. Use Banking and Travel Pause in Settings. If Android restricts a trusted installation, review restricted settings in App info.",
+                when {
+                    live.banking != null -> "Paused"
+                    audit.connected -> "Connected"
+                    audit.accessibility -> "Waiting for connection"
+                    else -> "Video and web filters"
+                }) {
+                restrictedHelp = true
+                checkPanel(openAccessibilitySettings(context))
+            }
+            if (!audit.connected && restrictedHelp) TextButton({ openAppInfo(context) }) { Text("Restricted? Open App info") }
+            HorizontalDivider(color = colors.outlineVariant)
+            AccessRow("Device admin",audit.admin,UninstallProtection.explanation,
+                if (audit.admin) "Uninstall protection on" else "Protect against uninstall") {
+                if (audit.admin) checkPanel(safeStartActivity(context,Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)))
+                else requestAdmin()
+            }
         }
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

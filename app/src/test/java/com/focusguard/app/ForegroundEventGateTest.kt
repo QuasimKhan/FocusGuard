@@ -1,129 +1,32 @@
 package com.focusguard.app
 
-import org.junit.Assert.assertEquals
+import org.junit.Assert.*
 import org.junit.Test
+import java.time.*
 
 class ForegroundEventGateTest {
-    private fun accepts(
-        event: String? = "com.whatsapp",
-        root: String? = "com.whatsapp",
-        focused: String? = "com.whatsapp",
-        active: String? = "com.whatsapp",
-        masterActive: Boolean = true,
-        state: Boolean = true,
-        content: Boolean = false,
-        boundary: Boolean = false
-    ) = ForegroundEventGate.accepts(
-        eventPackage = event,
-        rootPackage = root,
-        focusedWindowPackage = focused,
-        activeWindowPackage = active,
-        focusGuardPackage = "com.focusguard.app",
-        masterActive = masterActive,
-        isWindowStateChange = state,
-        isWindowContentChange = content,
-        isBoundaryRecheck = boundary
-    )
-
-    @Test fun genuineForegroundWindowIsAccepted() {
-        assertEquals(true, accepts())
-        assertEquals(true, accepts(state = false, content = true))
+    private val a = UsageSignal("a","Activity",1,10000)
+    private val b = a.copy(pkg="b",time=10020)
+    private val tracker = ForegroundTracker()
+    private fun feed(vararg event: UsageSignal) = tracker.accept(event.toList(),10500)
+    @Test fun first() { feed(a); assertEquals(a,tracker.current) }
+    @Test fun rapidSwitch() { feed(a,b,a.copy(time=10030)); assertEquals("a",tracker.current?.pkg) }
+    @Test fun lateDelivery() { feed(b,a); assertEquals("b",tracker.current?.pkg) }
+    @Test fun noDuplicates() { feed(a); feed(a); assertEquals(1L,tracker.epoch) }
+    @Test fun multiResume() { feed(a,b); assertTrue(tracker.multiple) }
+    @Test fun oldPause() { feed(b,a.copy(type=2,time=10030)); assertEquals(b,tracker.current) }
+    @Test fun recents() { feed(a,a.copy(type=2,time=10030)); assertNull(tracker.current) }
+    @Test fun longVisit() { feed(a); tracker.accept(emptyList(),Long.MAX_VALUE); assertEquals(a,tracker.current) }
+    @Test fun newInteraction() { feed(a,b,a.copy(type=7,time=10040)); assertEquals("a",tracker.current?.pkg) }
+    @Test fun oldInteractionIgnored() { feed(b,a.copy(type=7,time=10040)); assertEquals("b",tracker.current?.pkg) }
+    @Test fun staleResumeBeforeAndroidQ() {
+        val legacy = ForegroundTracker(false)
+        legacy.accept(listOf(a,b),10500)
+        assertFalse(legacy.multiple)
+        assertEquals(b,legacy.current)
     }
-
-    @Test fun backgroundEventAndMismatchedRootAreIgnored() {
-        assertEquals(false, accepts(event = "com.whatsapp", root = "com.android.launcher"))
-        assertEquals(false, accepts(event = "com.whatsapp", root = "com.whatsapp", focused = "com.android.systemui"))
-    }
-
-    @Test fun systemShadeImeAndFocusGuardWindowsAreIgnored() {
-        assertEquals(false, accepts(event = "com.android.systemui", root = "com.android.systemui", focused = "com.android.systemui"))
-        assertEquals(false, accepts(event = "com.whatsapp", root = "com.whatsapp", focused = "com.google.android.inputmethod.latin"))
-        assertEquals(false, accepts(event = "com.focusguard.app", root = "com.focusguard.app", focused = "com.focusguard.app"))
-    }
-
-    @Test fun notificationAndOtherNonWindowEventsAreIgnored() {
-        assertEquals(false, accepts(state = false, content = false))
-    }
-
-    @Test fun masterOffRejectsForegroundEventsBeforeFeatureRules() {
-        assertEquals(false, accepts(masterActive = false))
-        assertEquals(false, accepts(masterActive = false, state = false, content = true))
-        assertEquals(false, accepts(masterActive = false, state = false, content = false, boundary = true))
-    }
-
-    @Test fun boundaryRecheckRequiresMatchingForegroundWindowEvidence() {
-        assertEquals(true, accepts(event = null, state = false, content = false, boundary = true))
-        assertEquals(false, accepts(event = null, focused = null, active = null, state = false, content = false, boundary = true))
-    }
-
-    @Test fun allowlistedAppIsExemptOnlyWithMatchingForegroundEvidence() {
-        val allowlisted = setOf("cris.org.in.prs.ima")
-        assertEquals(
-            ForegroundEventGate.AllowlistedAppStatus.CONFIRMED,
-            ForegroundEventGate.allowlistedAppStatus(
-                eventPackage = "cris.org.in.prs.ima",
-                focusedWindowPackage = "cris.org.in.prs.ima",
-                activeWindowPackage = "cris.org.in.prs.ima",
-                allowlistedPackages = allowlisted,
-                focusGuardPackage = "com.focusguard.app"
-            )
-        )
-        assertEquals(
-            ForegroundEventGate.AllowlistedAppStatus.UNCONFIRMED,
-            ForegroundEventGate.allowlistedAppStatus(
-                eventPackage = "cris.org.in.prs.ima",
-                focusedWindowPackage = "com.android.launcher",
-                activeWindowPackage = "com.android.launcher",
-                allowlistedPackages = allowlisted,
-                focusGuardPackage = "com.focusguard.app"
-            )
-        )
-        assertEquals(
-            ForegroundEventGate.AllowlistedAppStatus.UNCONFIRMED,
-            ForegroundEventGate.allowlistedAppStatus(
-                eventPackage = "cris.org.in.prs.ima",
-                focusedWindowPackage = null,
-                activeWindowPackage = null,
-                allowlistedPackages = allowlisted,
-                focusGuardPackage = "com.focusguard.app"
-            )
-        )
-        assertEquals(
-            ForegroundEventGate.AllowlistedAppStatus.CONFIRMED,
-            ForegroundEventGate.allowlistedAppStatus(
-                eventPackage = "com.example.other",
-                focusedWindowPackage = "cris.org.in.prs.ima",
-                activeWindowPackage = "cris.org.in.prs.ima",
-                allowlistedPackages = allowlisted,
-                focusGuardPackage = "com.focusguard.app"
-            )
-        )
-        assertEquals(
-            ForegroundEventGate.AllowlistedAppStatus.NOT_ALLOWLISTED,
-            ForegroundEventGate.allowlistedAppStatus(
-                eventPackage = "com.example.other",
-                focusedWindowPackage = "com.example.other",
-                activeWindowPackage = "com.example.other",
-                allowlistedPackages = allowlisted,
-                focusGuardPackage = "com.focusguard.app"
-            )
-        )
-    }
-
-    @Test fun whatsappBackgroundAndContentEventsCannotTriggerItsHardBlock() {
-        val backgroundEventAccepted = ForegroundEventGate.accepts(
-            eventPackage = "com.whatsapp",
-            rootPackage = "com.android.launcher",
-            focusedWindowPackage = "com.android.launcher",
-            activeWindowPackage = "com.android.launcher",
-            focusGuardPackage = "com.focusguard.app",
-            isWindowStateChange = true,
-            isWindowContentChange = false
-        )
-        assertEquals(false, backgroundEventAccepted)
-
-        assertEquals(true, accepts(state = false, content = true))
-        assertEquals(false, ForegroundEventGate.allowsAppRuleEvaluation(isWindowStateChange = false, isBoundaryRecheck = false))
-        assertEquals(true, ForegroundEventGate.allowsAppRuleEvaluation(isWindowStateChange = true, isBoundaryRecheck = false))
+    @Test fun rotationKeepsEncounter() {
+        feed(a,a.copy(type=2,time=10010),a.copy(time=10030))
+        assertEquals(1L,tracker.epoch)
     }
 }

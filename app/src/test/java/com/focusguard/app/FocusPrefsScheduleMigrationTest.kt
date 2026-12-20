@@ -1,110 +1,61 @@
 package com.focusguard.app
 
-import android.content.Context
-import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Assert.*
 import org.junit.Test
+import java.time.*
+
+import android.content.Context
+import android.content.Intent
+import android.app.*
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
+import org.robolectric.*
+import org.robolectric.annotation.Config
+import kotlinx.coroutines.*
 
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34],application = Application::class)
+
 class FocusPrefsScheduleMigrationTest {
-    private lateinit var context: Context
-    private val preferences by lazy { context.getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE) }
-
-    @Before fun setUp() {
-        context = RuntimeEnvironment.getApplication()
-        preferences.edit().clear().commit()
+    private val app = RuntimeEnvironment.getApplication()
+    private fun store(name: String) = app.getSharedPreferences("focus_guard_$name",Context.MODE_PRIVATE)
+    private fun read() = LegacyImport.load(app,noon)
+    @Test fun primaryUpgrade() {
+        store("prefs").edit().putBoolean("schedule_enabled",true).putInt("schedule_start_min",321)
+            .putStringSet("scheduled_packages",setOf("a")).commit()
+        val schedule = read().settings.windows.single()
+        assertEquals(321,schedule.startMinute)
+        assertEquals(setOf("a"),schedule.packages)
+        assertEquals(read(),read())
     }
-
-    @After fun tearDown() {
-        preferences.edit().clear().commit()
+    @Test fun weekdayMigration() {
+        store("prefs").edit().putBoolean("schedule_enabled",true).commit()
+        store("student_planner").edit().putBoolean("schedule_slots_migrated",true).putString("schedule_slots_json",
+            """[{"id":"x","label":"Exam","start":720,"end":780,"days":31,"enabled":true,"pkgs":["news"]}]""").commit()
+        assertEquals(31,read().settings.windows.single().daysOfWeekMask)
     }
-
-    @Test fun upgradeDefaultsScheduleSelectionWithoutChangingLegacyRulesOrTimes() {
-        val blocked = setOf("com.example.blocked")
-        val paused = setOf("com.example.paused")
-        preferences.edit()
-            .putStringSet("blocked_packages", blocked)
-            .putStringSet("paused_packages", paused)
-            .putBoolean("schedule_enabled", true)
-            .putInt("schedule_start_min", 6 * 60 + 41)
-            .putInt("schedule_end_min", 21 * 60 + 7)
-            .commit()
-
-        assertTrue(FocusPrefs.getScheduledPackages(context).isEmpty())
-        assertEquals(FocusPrefs.APP_MODE_BLOCKED, FocusPrefs.getAppMode(context, "com.example.blocked"))
-        assertEquals(FocusPrefs.APP_MODE_PAUSE, FocusPrefs.getAppMode(context, "com.example.paused"))
-        assertEquals(FocusPrefs.APP_MODE_OPEN, FocusPrefs.getAppMode(context, "com.example.open"))
-        assertTrue(FocusPrefs.isScheduleEnabled(context))
-        assertEquals(6 * 60 + 41, FocusPrefs.getScheduleStartMinutes(context))
-        assertEquals(21 * 60 + 7, FocusPrefs.getScheduleEndMinutes(context))
+    @Test fun malformedSlotsAbort() {
+        store("student_planner").edit().putBoolean("schedule_slots_migrated",true).putString("schedule_slots_json","[").commit()
+        assertTrue(runCatching { read() }.isFailure)
     }
-
-    @Test fun scheduledMembershipPersistsWithoutChangingGlobalMode() {
-        val packageName = "com.example.target"
-        FocusPrefs.setAppMode(context, packageName, FocusPrefs.APP_MODE_PAUSE)
-        FocusPrefs.setScheduledPackages(context, setOf(packageName))
-
-        assertEquals(setOf(packageName), FocusPrefs.getScheduledPackages(context))
-        assertEquals(FocusPrefs.APP_MODE_PAUSE, FocusPrefs.getAppMode(context, packageName))
+    @Test fun missingSection() = assertTrue(read().settings.windows.isEmpty())
+    @Test fun conflictingRules() {
+        store("prefs").edit().putStringSet("paused_packages",setOf("a")).putStringSet("blocked_packages",setOf("a")).commit()
+        assertEquals(LockAction.BLOCK,read().settings.modes["a"])
     }
-
-    @Test fun activeScheduleAllowsAddingAppsButPreventsRemovalAndKeepsTimesLocked() {
-        val firstPkg = "com.example.target"
-        val secondPkg = "com.example.extra"
-        FocusPrefs.setAppMode(context, firstPkg, FocusPrefs.APP_MODE_BLOCKED)
-        FocusPrefs.setScheduleTimeMinutes(context, isStart = true, minutes = 0)
-        FocusPrefs.setScheduleTimeMinutes(context, isStart = false, minutes = 0)
-        FocusPrefs.setScheduleEnabled(context, true)
-
-        // Adding apps while Daily Auto-Lock is enabled succeeds
-        FocusPrefs.setScheduledPackages(context, setOf(firstPkg))
-        assertEquals(setOf(firstPkg), FocusPrefs.getScheduledPackages(context))
-        assertEquals(FocusPrefs.APP_MODE_BLOCKED, FocusPrefs.getAppMode(context, firstPkg))
-
-        // Attempting to remove firstPkg while adding secondPkg preserves firstPkg and adds secondPkg
-        FocusPrefs.setScheduledPackages(context, setOf(secondPkg))
-        FocusPrefs.setScheduleTimeMinutes(context, isStart = true, minutes = 18 * 60 + 37)
-        FocusPrefs.setScheduleEnabled(context, false)
-
-        assertEquals(setOf(firstPkg, secondPkg), FocusPrefs.getScheduledPackages(context))
-        assertTrue(FocusPrefs.isScheduleEnabled(context))
-        assertEquals(0, FocusPrefs.getScheduleStartMinutes(context))
-        assertEquals(0, FocusPrefs.getScheduleEndMinutes(context))
-        assertEquals(FocusPrefs.APP_MODE_BLOCKED, FocusPrefs.getAppMode(context, firstPkg))
+    @Test fun legacyHistory() {
+        store("stats").edit().putString("day_2026-12-01","""{"sessions":1,"focusedMins":25,"blocks":2,"apps":{"a":5000}}""").commit()
+        val day = read().days.values.single()
+        assertEquals(2,day.totalAttempts)
+        assertEquals(5000L,day.screenMs)
     }
-
-    @Test fun strictLockAllowsAddingScheduleAppsButPreventsRemovingExistingOnes() {
-        val existingPkg = "com.example.existing"
-        val addedPkg = "com.example.target"
-        FocusPrefs.setScheduledPackages(context, setOf(existingPkg))
-        FocusPrefs.engageStrictLock(context, cooldownMinutes = 60)
-
-        // Adding a new app succeeds under Strict Lock, while existingPkg cannot be removed
-        FocusPrefs.setScheduledPackages(context, setOf(addedPkg))
-
-        assertEquals(setOf(existingPkg, addedPkg), FocusPrefs.getScheduledPackages(context))
-    }
-
-    @Test fun scheduleTimeCanBeSavedAtMinuteResolution() {
-        FocusPrefs.setScheduleTimeMinutes(context, isStart = true, minutes = 18 * 60 + 37)
-        assertEquals(18 * 60 + 37, FocusPrefs.getScheduleStartMinutes(context))
-    }
-
-    @Test fun boundaryTokenIsClaimedOnlyOnce() {
-        assertEquals(true, FocusPrefs.claimScheduleBoundary(context, "2026-11-17_START_1117_Asia/Kolkata"))
-        assertEquals(false, FocusPrefs.claimScheduleBoundary(context, "2026-11-17_START_1117_Asia/Kolkata"))
-        assertEquals(true, FocusPrefs.claimScheduleBoundary(context, "2026-11-17_END_1260_Asia/Kolkata"))
-    }
-
-    @Test fun repeatedAppBlockAttemptsAreRateLimited() {
-        val packageName = "com.example.blocked"
-        assertEquals(true, FocusPrefs.claimAppBlockNotification(context, packageName))
-        assertEquals(false, FocusPrefs.claimAppBlockNotification(context, packageName))
-        assertEquals(true, FocusPrefs.claimAppBlockNotification(context, packageName, cooldownMs = 0L))
+    @Test fun profileAndLiveUpgrade() {
+        store("personalization").edit().putString("display_name","Ada").commit()
+        store("prefs").edit().putBoolean("onboarding_completed",true).putLong("pomo_end_wall_ms",noon.later(10).wall)
+            .putStringSet("blocked_domains",setOf("a.org")).commit()
+        val state = read()
+        assertEquals("Ada",state.settings.profile.displayName)
+        assertTrue(state.runtime.ready)
+        assertEquals(600000L,state.runtime.session?.timer?.remaining(noon))
+        assertTrue("a.org" in state.settings.domains)
     }
 }

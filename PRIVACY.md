@@ -1,49 +1,25 @@
-# Privacy Policy for FocusGuard
+# FocusGuard 2.0 privacy and retention
 
-**Effective Date:** November 19, 2026  
-**Developer:** Quasim Khan (`Quasim.™`)  
-**Package Name:** `com.focusguard.app`  
-**Contact:** quasimdotdev@gmail.com  
-**Source Code:** https://github.com/quasimkhan/FocusGuard
+Applies to package `com.focusguard.app` in version 2.0. Contact Quasim Khan at quasimdotdev@gmail.com. The [source code](https://github.com/quasimkhan/FocusGuard) is public.
 
-## 1. Overview
-FocusGuard is an open-source digital wellbeing and study focus application for Android. Your privacy is fundamental to the design of FocusGuard: **all app blocking, short-form video filtering, study schedules, and DNS filtering happen 100% locally on your device.** FocusGuard does not operate backend tracking servers, does not use third-party analytics or advertising SDKs, and never collects, sells, or transmits your personal data.
+## What stays on the device
 
-## 2. Information Stored Locally on Your Device
-All settings and statistics are stored exclusively in private local storage (`SharedPreferences`) on your device and are never uploaded externally:
-- **App Rules & Schedules:** The list of apps you choose to block, pause, or restrict during Daily Auto-Lock Windows, along with your Pomodoro timer and Strict Lock cooldown preferences.
-- **Custom DNS Blocklist:** Any custom domain names or wildcard rules you manually add.
-- **Focus Statistics:** Local counts of completed study sessions and focused minutes.
+FocusGuard keeps your profile, preferences, study plan, app and website rules, timer and lock state, notification choices and dated activity totals in private app storage. Historical totals include app identifiers, usage time, blocked attempts, hourly distractions, feed exits, DNS counts, completed minutes and subjects. They remain until you replace the data, clear app storage or uninstall. Upgrades can retain older private preferences for migration. A private recovery snapshot can be kept before replacing conflicting history.
 
-You can delete all locally stored data at any time by clearing the app's storage in Android Settings or uninstalling FocusGuard.
+Usage Access supplies foreground app and activity events. The app excludes essential system flows and listed financial and travel apps from recorded history. It queries launchable apps for your picker. Display permission shows focus screens. Accessibility can check the focused application window, recognize supported short-video viewers and inspect visible browser addresses. It can leave a recognized short-video feed or take you Home on request. FocusGuard does not save page contents, browser history, messages or passwords. A browser block is counted under the browser app.
 
-## 3. Sensitive Permissions & How They Are Used
-To enforce your focus rules reliably on Android, FocusGuard requests specific system permissions. Each permission is used strictly on-device for its stated user-facing feature:
+Usage monitoring, video filtering, notifications, exact alarms, battery settings, startup controls and Device Admin are individually configurable. Optional Device Admin adds a deactivation step before uninstall and stays on across sessions until removed. Android device admin settings always permit deactivation on a personal device. FocusGuard requests no device locking or data wipe policy. Android can show private notification details on unlocked screens. Manage channels and lock-screen visibility in system settings.
 
-- **Accessibility Service (`BIND_ACCESSIBILITY_SERVICE`):**  
-  Used solely to detect when a user-blocked app, YouTube Shorts, Instagram Reels, or restricted system settings (during an active Strict Lock) are opened on screen so FocusGuard can display your block or mindful-pause intervention. FocusGuard does **not** record keystrokes, read messages, capture passwords, or transmit screen content off your device.
-- **Local VPN Service (`BIND_VPN_SERVICE`):**  
-  When you enable the DNS & Adult Content Shield, FocusGuard creates a local, on-device loopback VPN interface to inspect DNS queries against your local blocklist and drop blocked domains. **No network traffic is routed through any external VPN server**—all DNS filtering occurs entirely inside your phone's memory.
-- **Query All Packages (`QUERY_ALL_PACKAGES`):**  
-  Used exclusively to display the list of installed launcher apps inside FocusGuard so you can select which apps to pause, block, or include in your Daily Auto-Lock Window. This app list never leaves your device.
-- **Device Administrator (`BIND_DEVICE_ADMIN`):**  
-  Optional tamper-protection feature that warns before Device Admin is deactivated while a focus lock is active.
-- **Alarms & Notifications (`SCHEDULE_EXACT_ALARM`, `POST_NOTIFICATIONS`):**  
-  Used locally to trigger exact Daily Auto-Lock Window boundaries, timer completions, and optional focus reminders.
+## Network activity
 
-## 4. Network Requests (Update Checks Only)
-FocusGuard makes only one optional outbound network request: querying the public GitHub Releases API (`api.github.com/repos/quasimkhan/FocusGuard/releases/latest`) to check whether a newer version of the app is available. This request transmits no personal identifiers, device IDs, or usage analytics.
+The optional local VPN checks routed DNS requests against the built-in list and your rules. Allowed lookups can send domain names to Cloudflare, your network’s DNS servers or Quad9 over ordinary DNS. The VPN does not provide anonymity. Some connections bypass local DNS filtering. The app checks public GitHub releases periodically and on request. Your network address is visible to services you contact. External community and release links open in your browser. A bug report opens an editable public GitHub draft. Review it for personal details before publishing.
 
-## 5. Children's Privacy
-FocusGuard does not knowingly collect personal information from anyone, including children under the age of 13, as no personal data is collected or transmitted by the application.
+FocusGuard has no account, advertising SDK or analytics service. It does not operate a server for personal profiles or activity histories.
 
-## 6. Changes to This Privacy Policy
-If future updates introduce any changes to how FocusGuard handles data or permissions, this Privacy Policy will be updated in the official repository with a revised effective date.
+## Backups and deletion
 
-## 7. Contact
-If you have any questions about this Privacy Policy or FocusGuard's open-source code, contact the developer at **quasimdotdev@gmail.com** or open an issue at https://github.com/quasimkhan/FocusGuard/issues.
-EOF
+Android Auto Backup and device transfer can copy a private portable JSON snapshot of your settings, profile, planner, rules, custom domains and dated history. Android controls transport, retention, quotas and restore availability. Where supported, cloud backup requires client-side encryption. Older Android versions use their platform backup protections. Manage cloud copies in your device or backup provider settings. The portable snapshot excludes active locks, live timers, passes, permissions, file grants, caches and installation keys.
 
-git add PRIVACY.md
-git commit -m "Add Privacy Policy (PRIVACY.md) for app store listings"
-git push origin main
+For optional local backups, choose a folder and a recovery passphrase. FocusGuard uses AES-256-GCM with a salted passphrase-derived key. A key protected by this installation’s Android Keystore allows automatic saves. The passphrase is needed after reinstall and cannot be recovered by the developer. The folder provider can see filenames, sizes and timestamps. A cloud-backed folder can sync the encrypted files elsewhere. Choose a local Documents folder for an offline copy.
+
+Verified local backup files survive uninstall. FocusGuard rotates the two latest verified copies for the current setup when the provider permits deletion. Previous folders, interrupted writes or previous installations can leave extra files. Stopping automatic saves releases the current folder grant. Delete retained copies separately in Files and any synced copies with the provider. Clearing app storage or uninstalling removes private app data and local key material. Android may restore eligible data on reinstall.

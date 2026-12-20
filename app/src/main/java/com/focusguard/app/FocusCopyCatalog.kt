@@ -9,7 +9,7 @@ object FocusCopyCatalog {
             else -> "Late-night focus"
         }
         val nameSuffix = profile.displayName.trim().takeIf { it.isNotEmpty() }?.let { ", $it" }.orEmpty()
-        return "$partOfDay$nameSuffix"
+        return profile.greeting.ifBlank { partOfDay } + nameSuffix
     }
 
     fun overlayWittyLine(tone: CoachingTone, name: String, isWebsite: Boolean = false): String {
@@ -45,7 +45,7 @@ object FocusCopyCatalog {
             LockReason.MINDFUL_PAUSE -> "Mindful pause is active"
             LockReason.NONE -> "Focus protection is active"
         }
-        val title = "$appLabel is taking a focus break"
+        val title = "App blocked"
         val body = when (tone) {
             CoachingTone.HINGLISH_FUN -> "${FocusNotificationCopy.appBlocked.random()} $reasonText."
             CoachingTone.COACH -> "Nice catch—staying off $appLabel keeps your momentum alive. ($reasonText.)"
@@ -91,7 +91,7 @@ object FocusCopyCatalog {
                 CoachingTone.STRICT -> "Break is over. Resume your next focus session now."
             }
         }
-        return "${minutes}m Focus Complete$subjectTag!" to when (tone) {
+        return "Focus complete" to when (tone) {
             CoachingTone.HINGLISH_FUN -> "${who}shabaash! ${minutes}m ka solid session complete hua."
             CoachingTone.COACH -> "${who}awesome consistency! +${minutes}m added to your daily goal."
             CoachingTone.CALM -> "Completed ${minutes}m focus session$subjectTag."
@@ -108,7 +108,7 @@ object FocusCopyCatalog {
     ): Pair<String, String> {
         val who = name.trim().takeIf { it.isNotEmpty() }?.let { "$it, " }.orEmpty()
         val pct = ((focusedMins * 100) / goalMins.coerceAtLeast(1)).coerceAtMost(999)
-        return "Today's Focus Recap · ${focusedMins}m" to when (tone) {
+        return "Your daily recap" to when (tone) {
             CoachingTone.HINGLISH_FUN ->
                 "${who}aaj ${focusedMins}m (${pct}% goal) focus kiya aur $blocksResisted distractions roke!"
             CoachingTone.COACH ->

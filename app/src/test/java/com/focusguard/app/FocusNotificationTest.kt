@@ -1,115 +1,75 @@
 package com.focusguard.app
 
-import android.app.NotificationManager
-import android.content.Context
-import android.Manifest
-import android.app.Application
-import android.app.Notification
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
+import java.time.*
+
+import android.content.Context
+import android.content.Intent
+import android.app.*
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
+import org.robolectric.*
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.*
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [34],application = Application::class)
+
 class FocusNotificationTest {
-    @Test fun requiredFriendlyHinglishExamplesAreAvailable() {
-        assertEquals(true, FocusNotificationCopy.scheduleStart.contains("Phone rakh de bhai, abhi focus ka time hai!"))
-        assertEquals(true, FocusNotificationCopy.appBlocked.contains("Bas kar pagle, kaam pe dhyan de!"))
+    private val app = RuntimeEnvironment.getApplication()
+    private val manager = app.getSystemService(NotificationManager::class.java)
+    @Test fun channelGroups() {
+        FocusNotifier.initializeChannels(app)
+        assertEquals(5,manager.notificationChannelGroups.size)
+        assertTrue(FocusNotifier.Kind.entries.all { manager.getNotificationChannel(it.id) != null })
     }
-
-    @Test fun appIconFallsBackToFocusGuardIconWhenTargetIsUnavailable() {
-        val context: Context = RuntimeEnvironment.getApplication()
-        assertNotNull(FocusNotifier.loadLargeIcon(context, "com.example.not.installed"))
+    @Test fun repeatedChannelRegistration() {
+        repeat(2) { FocusNotifier.initializeChannels(app) }
+        assertEquals(FocusNotifier.Kind.entries.size,manager.notificationChannels.size)
     }
-
-    @Test fun channelsKeepLegacyNudgeAndUpdateIdsAndRespectDisabledNudgeChannel() {
-        val context: Context = RuntimeEnvironment.getApplication()
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        FocusNotifier.initializeChannels(context)
-
-        val nudge = manager.getNotificationChannel("focusguard_comic_nudges")
-        val update = manager.getNotificationChannel("focusguard_updates")
-        assertNotNull(nudge)
-        assertNotNull(update)
-        nudge.setImportance(NotificationManager.IMPORTANCE_NONE)
-        manager.createNotificationChannel(nudge)
-
-        FocusNotifier.initializeChannels(context)
-        assertEquals(NotificationManager.IMPORTANCE_NONE, manager.getNotificationChannel("focusguard_comic_nudges").importance)
-        assertNotNull(manager.getNotificationChannel("focusguard_schedule_transitions"))
-        assertNotNull(manager.getNotificationChannel("focusguard_app_block_alerts"))
-        assertNotNull(manager.getNotificationChannel("focusguard_timer_ongoing"))
-        assertNotNull(manager.getNotificationChannel("focusguard_timer_alerts"))
-        assertNotNull(manager.getNotificationChannel("focusguard_banking_pause"))
-        assertNotNull(manager.getNotificationChannel("focusguard_daily_digest"))
-        assertFalse(FocusNotifier.readiness(context).nudgeAlertsAvailable)
-
-        val locked = LockPolicy.evaluate(
-            LockPolicyInput(
-                packageName = "com.example.locked",
-                now = java.time.LocalDateTime.parse("2026-11-17T12:00:00"),
-                masterActive = true,
-                protectionLocked = false,
-                globalMode = FocusPrefs.APP_MODE_BLOCKED,
-                scheduleEnabled = false,
-                scheduledPackages = emptySet(),
-                scheduleStartMinute = 360,
-                scheduleEndMinute = 1320,
-                temporaryPassActive = false
-            )
-        )
-        assertEquals(LockAction.BLOCK, locked.action)
+    @Test fun allBuildersHaveArtworkAndCopy() {
+        FocusNotifier.Kind.entries.forEach {
+            val n = FocusNotifier.builder(app,it,"A".repeat(50),"Message",Route.HOME).build()
+            assertEquals(R.drawable.ic_stat_focusguard,n.smallIcon.resId)
+            assertEquals(app.getColor(R.color.notification_accent),n.color)
+            assertEquals(Notification.VISIBILITY_PRIVATE,n.visibility)
+            assertEquals(29,n.extras.getCharSequence(Notification.EXTRA_TITLE).length)
+            assertEquals("Message",n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT))
+            assertTrue(n.contentIntent.isImmutable)
+        }
     }
-
-    @Test fun api33PermissionReadinessRefreshesWhenPermissionChanges() {
-        val context: Context = RuntimeEnvironment.getApplication()
-        assertFalse(FocusNotifier.readiness(context).permissionGranted)
-        shadowOf(context.applicationContext as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        assertTrue(FocusNotifier.readiness(context).permissionGranted)
-        shadowOf(context.applicationContext as Application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        assertFalse(FocusNotifier.readiness(context).permissionGranted)
+    @Test fun quietServices() {
+        listOf(true,false).forEach { vpn ->
+            val service = FocusNotifier.service(app,vpn)
+            assertEquals(Notification.CATEGORY_SERVICE,service.category)
+            assertTrue(service.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        }
     }
-
-    @Test
-    fun timerNotificationsIncludeSubjectAndNextPhaseAction() {
-        val context: Context = RuntimeEnvironment.getApplication()
-        shadowOf(context.applicationContext as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        StudentPlannerStore.savePomodoroCycle(context, PomodoroCycleConfig(50, 10, false))
-        FocusNotifier.initializeChannels(context)
-
-        FocusNotifier.updatePomodoroOngoing(context, 25 * 60_000L, "Physics", isBreak = false)
-        FocusNotifier.sendPomodoroComplete(context, 50, "Physics", isBreakFinished = false)
-
-        val notifications =
-            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).let {
-                shadowOf(it).allNotifications
+    @Test fun tonesFit() {
+        for (tone in CoachingTone.entries) {
+            listOf(FocusCopyCatalog.appBlockedNotification(tone,"App",LockReason.GLOBAL_BLOCK),
+                FocusCopyCatalog.scheduleTransition(tone,true),FocusCopyCatalog.scheduleTransition(tone,false),
+                FocusCopyCatalog.pomodoroComplete(tone,25,"Music",false,"Ada"),
+                FocusCopyCatalog.dailyDigest(tone,25,90,1,"Ada")).forEach { (title,body) ->
+                assertTrue(title,title.length < 30 && !title.contains("FocusGuard"))
+                assertTrue(body.isNotBlank())
             }
-        val ongoing = notifications.first { it.channelId == "focusguard_timer_ongoing" }
-        val completion = notifications.first { it.channelId == "focusguard_timer_alerts" }
-        assertTrue(ongoing.extras.getString(Notification.EXTRA_TITLE).orEmpty().contains("Physics"))
-        assertEquals(1, completion.actions.size)
-        assertEquals("Start Break", completion.actions[0].title.toString())
+        }
     }
-
-    @Test
-    fun disabledDailyDigestDoesNotPostNotification() {
-        val context: Context = RuntimeEnvironment.getApplication()
-        shadowOf(context.applicationContext as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        PersonalizationPrefs.save(context, UserPersonalization(dailyDigestEnabled = false))
-
-        FocusNotifier.sendDailyDigest(context)
-
-        val notifications =
-            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).let {
-                shadowOf(it).allNotifications
-            }
-        assertFalse(notifications.any { it.channelId == "focusguard_daily_digest" })
+    @Test fun routesRoundTrip() = Route.entries.forEach { assertEquals(it,Route.resolve(it.intent(app))) }
+    @Test fun invalidExtraIgnored() = assertNull(Route.resolve(Intent().putExtra("open_tab",999)))
+    @Test fun oldRoute() = assertEquals(Route.WEB,Route.resolve(Intent().putExtra("open_tab",3)))
+    @Test fun noIntentPass() = assertNull(Route.resolve(Intent().putExtra("grant_pass","com.example")))
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test fun densities() {
+        for (size in listOf(24,36,48,72,96)) {
+            val drawable = requireNotNull(app.getDrawable(R.drawable.ic_stat_focusguard))
+            val bitmap = android.graphics.Bitmap.createBitmap(size,size,android.graphics.Bitmap.Config.ARGB_8888)
+            drawable.setBounds(0,0,size,size)
+            drawable.draw(android.graphics.Canvas(bitmap))
+            assertEquals(0,bitmap.getPixel(0,0))
+            assertEquals(0,bitmap.getPixel(size-1,size-1))
+            assertTrue((0 until size).any { bitmap.getPixel(size/2,it) == android.graphics.Color.WHITE })
+        }
     }
 }

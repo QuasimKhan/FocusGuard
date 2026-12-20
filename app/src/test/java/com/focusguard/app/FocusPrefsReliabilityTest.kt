@@ -1,304 +1,107 @@
 package com.focusguard.app
 
-import android.content.Context
-import android.os.SystemClock
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import org.junit.After
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Assert.*
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.shadows.ShadowSystemClock
+import java.time.*
 
-@RunWith(RobolectricTestRunner::class)
+internal val noon = Now(9900000,Instant.parse("2026-12-21T12:00:00Z").toEpochMilli(),7,ZoneOffset.UTC)
+internal fun Now.later(minutes: Int) = copy(wall = wall + minutes*60000L,elapsed = elapsed + minutes*60000L)
+internal val allDay = StudyScheduleSlot("a","Morning",true,0,0,packages=setOf("example"))
+internal val enabled = FocusState(runtime = RuntimeData(ready=true))
+internal val strict = enabled.copy(runtime=enabled.runtime.copy(strict=true))
+
 class FocusPrefsReliabilityTest {
-    private lateinit var context: Context
-
-    @Before
-    fun setUp() {
-        context = RuntimeEnvironment.getApplication()
-        context.getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context.getSharedPreferences("focus_guard_stats", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context.getSharedPreferences("focus_guard_personalization", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context.createDeviceProtectedStorageContext()
-            .getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+    private val off = SettingsData(master=false)
+    private val cooling = strict.requestUnlock(noon)
+    private val scheduled = enabled.copy(settings=SettingsData(windows=listOf(allDay)))
+    private val running = enabled.start(noon,"Physics")
+    @Test fun strictMaster() = assertEquals(strict,strict.changeSettings(off,noon))
+    @Test fun coolingMaster() = assertEquals(cooling,cooling.changeSettings(off,noon))
+    @Test fun releasedMaster() = assertEquals(off,cooling.reconcile(noon.later(60)).changeSettings(off,noon.later(60)).settings)
+    @Test fun lockedWork() = assertEquals(running,running.changeSettings(off,noon))
+    @Test fun lockedStudy() = assertEquals(scheduled,scheduled.changeSettings(off,noon))
+    @Test fun existingPauseSurvivesLock() = assertFalse(enabled.copy(settings=off).start(noon,"").settings.master)
+    @Test fun reboot() {
+        val session = running.reconcile(noon.later(10).copy(boot=8,elapsed=100)).runtime.session!!
+        assertTrue(session.locked)
+        assertEquals("Physics",session.goal)
+        assertEquals(900000L,session.timer.duration)
+    }
+    @Test fun expiredAfterRebootCreditsSubject() {
+        val result = running.reconcile(noon.later(30).copy(boot=8,elapsed=100))
+        assertEquals(25,result.days.values.single().subjects["General Study"])
+    }
+    @Test fun clockJump() = assertTrue(cooling.reconcile(noon.copy(wall=noon.wall+90000000)).runtime.strict)
+    @Test fun rebootPreservesObservedWait() {
+        val restarted = cooling.reconcile(noon.later(12)).reconcile(noon.later(120).copy(boot=8,elapsed=0))
+        assertEquals(48*60000L,restarted.runtime.unlocking?.duration)
+    }
+    @Test fun invalidDeadline() = assertFalse(strict.copy(runtime=strict.runtime.copy(unlocking=noon.after(-1))).reconcile(noon).runtime.strict)
+    @Test fun cannotStopLockedSession() = assertEquals(running,running.end(running.runtime.session!!.id))
+    @Test fun onlyOneTimer() = assertEquals(running,running.start(noon,"New"))
+    @Test fun bankingExpires() = assertNull(enabled.pauseBanking(noon).reconcile(noon.later(15)).runtime.banking)
+    @Test fun strictBankingNeedsPriorConsent() = assertEquals(strict,strict.pauseBanking(noon))
+    @Test fun priorConsentRespected() {
+        val consent = SettingsData(profile=UserPersonalization(allowBankingPauseDuringStrictLock=true))
+        assertNotNull(strict.copy(settings=consent).pauseBanking(noon).runtime.banking)
+        assertEquals(strict,strict.changeSettings(consent,noon))
+    }
+    @Test fun activeWindowCanGrow() {
+        val grown = scheduled.settings.copy(windows=listOf(allDay.copy(packages=setOf("example","other"))))
+        assertEquals(grown,scheduled.changeSettings(grown,noon).settings)
+    }
+    @Test fun activeWindowCannotShrink() = assertEquals(scheduled,scheduled.changeSettings(SettingsData(),noon))
+    @Test fun recoverySuspendsWindows() {
+        val pending = scheduled.recover(noon)
+        assertEquals(pending,pending.recover(noon.later(10)))
+        assertFalse(pending.reconcile(noon.later(15)).settings.windows.single().enabled)
+    }
+    @Test fun recoveryWaitsForOtherLocks() {
+        val waiting = scheduled.start(noon,"").recover(noon).reconcile(noon.later(15))
+        assertTrue(waiting.active(noon))
+        assertFalse(waiting.reconcile(noon.later(25)).active(noon))
+    }
+    @Test fun strictCannotReduceMode() {
+        val blocked = strict.copy(settings=SettingsData(modes=mapOf("app" to LockAction.BLOCK)))
+        assertEquals(blocked,blocked.changeSettings(SettingsData(),noon))
     }
 
-    @After
-    fun tearDown() {
-        context.getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context.getSharedPreferences("focus_guard_stats", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context.getSharedPreferences("focus_guard_personalization", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
-        context.createDeviceProtectedStorageContext()
-            .getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE)
-            .edit()
-            .clear()
-            .commit()
+    @Test fun weekdayRecoveryWaitsOnlyOnceThroughReboot() {
+        val monday = allDay.copy(daysOfWeekMask=1,startMinute=600,endMinute=900)
+        val config = SettingsData(windows=listOf(monday),cooldown=5)
+        val waiting = strict.copy(settings=config).start(noon,"").recover(noon).reconcile(noon.later(16))
+        assertTrue(waiting.active(noon))
+        val reboot = noon.later(28).copy(boot=8,elapsed=1000)
+        val cooling = waiting.reconcile(reboot).requestUnlock(reboot)
+        assertTrue(cooling.runtime.strict)
+        assertNull(cooling.runtime.session)
+        val released = cooling.reconcile(reboot.later(5))
+        assertFalse(released.locked(reboot.later(5)))
+        assertNull(released.runtime.recovering)
+        assertEquals(listOf(monday.copy(enabled=false)),released.settings.windows)
     }
 
-    @Test
-    fun completedPomodoroIsRecordedOnlyOnceUnderConcurrentReads() {
-        FocusPrefs.startPomodoro(context, minutes = 25)
-        ShadowSystemClock.advanceBy(java.time.Duration.ofMinutes(26))
-
-        val threads = 6
-        val latch = CountDownLatch(1)
-        val done = CountDownLatch(threads)
-        val pool = Executors.newFixedThreadPool(threads)
-        repeat(threads) {
-            pool.execute {
-                latch.await()
-                FocusPrefs.getPomodoroRemainingMs(context)
-                done.countDown()
-            }
-        }
-        latch.countDown()
-        done.await()
-        pool.shutdownNow()
-
-        assertEquals(1, FocusPrefs.getTodaySessions(context))
-        assertEquals(25, FocusPrefs.getTodayFocusedMinutes(context))
+    @Test fun inactiveScheduleCannotArmDelayedRemoval() {
+        val future = enabled.copy(settings=SettingsData(windows=listOf(allDay.copy(daysOfWeekMask=2))))
+        assertSame(future,future.recover(noon))
     }
 
-    @Test
-    fun tamperProtectionStaysOffDuringOnboardingAndActivatesAfterCompletion() {
-        assertFalse(FocusPrefs.isOnboardingCompleted(context))
-        assertFalse(FocusPrefs.isTamperProtectionActive(context))
-
-        FocusPrefs.setOnboardingCompleted(context, true)
-        assertTrue(FocusPrefs.isTamperProtectionActive(context))
-
-        FocusPrefs.setMasterActive(context, false)
-        assertFalse(FocusPrefs.isTamperProtectionActive(context))
-
-        FocusPrefs.engageStrictLock(context, cooldownMinutes = 15)
-        assertFalse(FocusPrefs.isTamperProtectionActive(context))
-
-        FocusPrefs.setMasterActive(context, true)
-        assertTrue(FocusPrefs.isTamperProtectionActive(context))
+    @Test fun invalidSessionDoesNotTrapOrEarnCredit() {
+        val session = running.runtime.session!!.copy(timer=noon.after(181))
+        val recovered = running.copy(runtime=running.runtime.copy(session=session)).reconcile(noon)
+        assertFalse(recovered.locked(noon))
+        assertTrue(recovered.days.isEmpty())
     }
 
-    @Test
-    fun masterCannotBeTurnedOffDuringStrictLockOrCooldown() {
-        FocusPrefs.engageStrictLock(context, cooldownMinutes = 15)
-
-        assertFalse(FocusPrefs.setMasterActive(context, false))
-
-        assertTrue(FocusPrefs.isMasterActive(context))
-        assertTrue(FocusPrefs.isEnforcementActive(context))
-        assertTrue(FocusPrefs.isProtectionLocked(context))
-
-        FocusPrefs.requestUnlock(context)
-        assertTrue(FocusPrefs.isProtectionLocked(context))
-        assertFalse(FocusPrefs.setMasterActive(context, false))
+    @Test fun invalidCooldownCannotExtendLock() {
+        val damaged = cooling.copy(runtime=cooling.runtime.copy(unlocking=noon.after(1440)))
+        assertFalse(damaged.reconcile(noon).locked(noon))
     }
 
-    @Test
-    fun masterCanBeTurnedOffAfterStrictLockCooldownReachesZero() {
-        FocusPrefs.engageStrictLock(context, cooldownMinutes = 0)
-        FocusPrefs.requestUnlock(context)
-
-        assertFalse(FocusPrefs.isProtectionLocked(context))
-        assertTrue(FocusPrefs.setMasterActive(context, false))
-        assertFalse(FocusPrefs.isMasterActive(context))
-        assertFalse(FocusPrefs.isProtectionLocked(context))
+    @Test fun removalWarningMatchesLiveLock() {
+        assertTrue(UninstallProtection.warning(cooling,noon).contains("Strict Lock"))
+        assertTrue(UninstallProtection.warning(running,noon).contains("locked focus"))
+        assertTrue(UninstallProtection.warning(scheduled,noon).contains("study hours"))
+        assertFalse(UninstallProtection.warning(running,noon.later(26)).contains("locked focus"))
     }
-
-    @Test
-    fun masterCannotBeTurnedOffDuringPomodoroOrScheduledStudyLock() {
-        FocusPrefs.startPomodoro(context, minutes = 1)
-
-        assertFalse(FocusPrefs.setMasterActive(context, false))
-        assertTrue(FocusPrefs.isMasterActive(context))
-
-        ShadowSystemClock.advanceBy(java.time.Duration.ofMinutes(2))
-        assertFalse(FocusPrefs.isProtectionLocked(context))
-        assertTrue(FocusPrefs.setMasterActive(context, false))
-
-        assertTrue(FocusPrefs.setMasterActive(context, true))
-        FocusPrefs.setScheduleTimeMinutes(context, isStart = true, minutes = 0)
-        FocusPrefs.setScheduleTimeMinutes(context, isStart = false, minutes = 0)
-        FocusPrefs.setScheduleEnabled(context, true)
-
-        // Empty schedule must not cause self-lockout.
-        assertFalse(FocusPrefs.isStudyWindowCurrentlyActive(context))
-        assertFalse(FocusPrefs.isProtectionLocked(context))
-
-        FocusPrefs.setScheduledPackages(context, setOf("com.example.distraction"))
-        assertTrue(FocusPrefs.isStudyWindowCurrentlyActive(context))
-        assertTrue(FocusPrefs.isProtectionLocked(context))
-        assertFalse(FocusPrefs.setMasterActive(context, false))
-        assertTrue(FocusPrefs.isMasterActive(context))
-    }
-
-    @Test
-    fun lockedPomodoroSurvivesDeviceRebootUsingWallClock() {
-        FocusPrefs.setPomodoroLockEnabled(context, true)
-        FocusPrefs.startPomodoro(context, minutes = 30)
-
-        // Simulate reboot where elapsedRealtime resets before wall deadline.
-        ShadowSystemClock.reset()
-        FocusPrefs.onDeviceReboot(context)
-
-        val remainingAfterReboot = FocusPrefs.getPomodoroRemainingMs(context)
-        assertTrue(remainingAfterReboot in (25 * 60_000L)..(30 * 60_000L))
-        assertTrue(FocusPrefs.isPomodoroLockCurrentlyActive(context))
-    }
-
-    @Test
-    fun pomodoroPhaseAndSubjectSurviveReboot() {
-        FocusPrefs.setPomodoroLockEnabled(context, true)
-        FocusPrefs.startPomodoro(
-            context,
-            minutes = 10,
-            phase = FocusPrefs.POMO_PHASE_BREAK,
-            subject = "Physics"
-        )
-
-        ShadowSystemClock.reset()
-        FocusPrefs.onDeviceReboot(context)
-
-        assertEquals(FocusPrefs.POMO_PHASE_BREAK, FocusPrefs.getPomodoroPhase(context))
-        assertEquals("Physics", FocusPrefs.getPomodoroSubject(context))
-        assertTrue(FocusPrefs.getPomodoroRemainingMs(context) > 0L)
-    }
-
-    @Test
-    fun lockedBootStateIsMirroredToDeviceProtectedStorage() {
-        FocusPrefs.setPomodoroLockEnabled(context, true)
-        FocusPrefs.startPomodoro(context, minutes = 25, subject = "Math")
-        FocusPrefs.engageStrictLock(context, cooldownMinutes = 60)
-        FocusPrefs.requestUnlock(context)
-
-        val devicePrefs = context.createDeviceProtectedStorageContext()
-            .getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE)
-        assertTrue(devicePrefs.getLong("pomo_end_wall_ms", 0L) > System.currentTimeMillis())
-        assertEquals("Math", devicePrefs.getString("pomo_subject", null))
-        assertTrue(devicePrefs.getLong("cooldown_last_remaining_ms", 0L) > 0L)
-    }
-
-    @Test
-    fun expiredPomodoroAfterRebootRecordsSubject() {
-        val prefs = context.getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE)
-        prefs.edit()
-            .putLong("pomo_end_wall_ms", System.currentTimeMillis() - 1_000L)
-            .putLong("pomo_end_elapsed_ms", 1L)
-            .putLong("pomo_start_elapsed_ms", 1L)
-            .putInt("pomo_planned_mins", 25)
-            .putInt("pomo_phase", FocusPrefs.POMO_PHASE_FOCUS)
-            .putString("pomo_subject", "Chemistry")
-            .putBoolean("pomo_lock_enabled", true)
-            .commit()
-
-        FocusPrefs.onDeviceReboot(context)
-
-        assertEquals(25, FocusStatsStore.getDailyStats(context).subjectMinutes["Chemistry"])
-    }
-
-    @Test
-    fun strictLockWaitTimerResistsWallClockAdvanceBeforeReboot() {
-        FocusPrefs.engageStrictLock(context, cooldownMinutes = 60)
-        FocusPrefs.requestUnlock(context)
-        ShadowSystemClock.advanceBy(java.time.Duration.ofMinutes(2))
-
-        // Simulate advancing system clock forward by 2 hours before reboot check.
-        val prefs = context.getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE)
-        val baselineWall = prefs.getLong("clock_baseline_wall_ms", 0L)
-        prefs.edit().putLong("clock_baseline_wall_ms", baselineWall - 120 * 60_000L).commit()
-
-        FocusPrefs.onTimeTamperCheck(context)
-        val remaining = FocusPrefs.getRemainingCooldownMs(context)
-        assertTrue(remaining >= 57 * 60_000L)
-    }
-
-    @Test
-    fun strictLockWaitTimerDoesNotExpireOnUnobservedClockAdvanceBeforeReboot() {
-        FocusPrefs.engageStrictLock(context, cooldownMinutes = 60)
-        FocusPrefs.requestUnlock(context)
-        FocusPrefs.getRemainingCooldownMs(context)
-
-        val prefs = context.getSharedPreferences("focus_guard_prefs", Context.MODE_PRIVATE)
-        prefs.edit()
-            .putLong("unlock_wall_ms", System.currentTimeMillis() - 2 * 60 * 60_000L)
-            .commit()
-
-        FocusPrefs.onDeviceReboot(context)
-
-        assertTrue(FocusPrefs.getRemainingCooldownMs(context) >= 55 * 60_000L)
-    }
-
-    @Test
-    fun startingLocksOrTimersDoesNotTurnMasterBackOn() {
-        FocusPrefs.setMasterActive(context, false)
-
-        FocusPrefs.engageStrictLock(context, cooldownMinutes = 15)
-        FocusPrefs.startPomodoro(context, minutes = 25)
-
-        assertFalse(FocusPrefs.isMasterActive(context))
-        assertFalse(FocusPrefs.isEnforcementActive(context))
-        assertTrue(FocusPrefs.isProtectionLocked(context))
-    }
-
-    @Test
-    fun defensiveStringSetCopiesDoNotMutatePreferences() {
-        FocusPrefs.setAppMode(context, "com.example.one", FocusPrefs.APP_MODE_BLOCKED)
-        FocusPrefs.addBlockedDomain(context, "example.com")
-
-        val blocked = FocusPrefs.getBlockedPackages(context)
-        val domains = FocusPrefs.getCustomBlockedDomains(context)
-        assertTrue(blocked.contains("com.example.one"))
-        assertTrue(domains.contains("example.com"))
-    }
-
-    @Test
-    fun bankingPauseExpiresAndCanBeCleared() {
-        assertTrue(FocusPrefs.startBankingPause(context, minutes = 15))
-        assertTrue(FocusPrefs.isBankingPauseActive(context))
-        assertTrue(FocusPrefs.getRemainingBankingPauseMs(context) in (14 * 60_000L)..(15 * 60_000L))
-
-        FocusPrefs.clearBankingPause(context)
-
-        assertFalse(FocusPrefs.isBankingPauseActive(context))
-    }
-
-    @Test
-    fun strictLockRequiresExplicitBankingPauseOverride() {
-        FocusPrefs.engageStrictLock(context, cooldownMinutes = 60)
-        assertFalse(FocusPrefs.startBankingPause(context, minutes = 10))
-
-        PersonalizationPrefs.save(
-            context,
-            UserPersonalization(allowBankingPauseDuringStrictLock = true)
-        )
-
-        assertTrue(FocusPrefs.startBankingPause(context, minutes = 10))
-        assertTrue(FocusPrefs.isBankingPauseActive(context))
-    }
-
 }

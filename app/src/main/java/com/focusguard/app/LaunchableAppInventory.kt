@@ -19,6 +19,11 @@ object LaunchableAppInventory {
     @Volatile
     private var inventory: List<AppEntry>? = null
 
+    @Synchronized fun invalidate() {
+        inventory = null
+        AppIconBitmapCache.clear()
+    }
+
     fun cachedApps(): List<AppEntry>? = inventory
 
     suspend fun load(context: Context): List<AppEntry> {
@@ -52,6 +57,7 @@ object AppIconBitmapCache {
         override fun sizeOf(key: String, value: Bitmap): Int = (value.byteCount / 1024).coerceAtLeast(1)
     }
 
+    fun clear() = bitmaps.evictAll()
     fun cached(packageName: String): Bitmap? = bitmaps.get(packageName)
 
     suspend fun load(context: Context, packageName: String): Bitmap? {

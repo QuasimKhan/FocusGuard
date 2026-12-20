@@ -4,9 +4,10 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
+
 import java.time.ZoneId
 
+@kotlinx.serialization.Serializable
 data class StudyScheduleSlot(
     val id: String,
     val label: String,
@@ -52,30 +53,28 @@ object ScheduleSlotEvaluator {
         }
         if (matchingActive.isEmpty()) return SlotEvaluationResult(active = false)
 
-        var allDay = false
-        var latestEnd: Instant? = null
-        for (slot in matchingActive) {
-            val start = slot.startMinute.coerceIn(0, 1439)
-            val end = slot.endMinute.coerceIn(0, 1439)
-            if (start == end && slot.daysOfWeekMask == StudyScheduleSlot.ALL_DAYS_MASK) {
-                allDay = true
+        val relevant = slots.filter { it.enabled && packageName in it.packages }
+        var cursor = instant
+        val limit = instant.plusSeconds(9 * 86400L)
+        var end: Instant? = null
+        while (cursor < limit) {
+            val boundary = nextGlobalBoundary(relevant, cursor, zone)?.at ?: break
+            if (!isAnySlotCurrentlyActive(relevant, boundary.atZone(zone).toLocalDateTime())) {
+                end = boundary
                 break
             }
-            val boundary = if (start == end) {
-                // Single-day 24h block ends at midnight tonight
-                now.toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
-            } else {
-                ScheduleBoundaryCalculator.nextBoundary(instant, zone, start, end)?.at
-            }
-            if (boundary != null && (latestEnd == null || boundary.isAfter(latestEnd))) {
-                latestEnd = boundary
-            }
+            cursor = boundary
         }
-        return SlotEvaluationResult(
-            active = true,
-            activeSlotLabel = matchingActive.first().label,
-            endsAt = if (allDay) null else latestEnd
-        )
+        return SlotEvaluationResult(true, matchingActive.first().label, end)
+    }
+
+    fun continuous(slots: List<StudyScheduleSlot>): Boolean {
+        val enabled = slots.filter { it.enabled && it.packages.isNotEmpty() }
+        val monday = LocalDate.of(2024, 1, 1)
+        val edges = enabled.flatMap { listOf(0, it.startMinute, it.endMinute) }.distinct()
+        return enabled.isNotEmpty() && (0..6).all { day ->
+            edges.all { minute -> enabled.any { isSlotActiveAt(it, monday.plusDays(day.toLong()), minute) } }
+        }
     }
 
     fun isAnySlotCurrentlyActive(
@@ -137,13 +136,13 @@ object ScheduleSlotEvaluator {
             val date = today.plusDays(offset)
             if (!slot.isDayEnabled(date.dayOfWeek)) continue
             val endDate = if (crossesMidnight) date.plusDays(1) else date
-            val startAt = date.atTime(start / 60, start % 60).atZone(zone).toInstant()
-            val endAt = endDate.atTime(end / 60, end % 60).atZone(zone).toInstant()
-            if (startAt.isAfter(now)) {
-                candidates += ScheduleBoundary(ScheduleBoundaryKind.START, date, start, zone.id, startAt)
-            }
-            if (endAt.isAfter(now)) {
-                candidates += ScheduleBoundary(ScheduleBoundaryKind.END, endDate, end, zone.id, endAt)
+            for ((day, minute, kind) in listOf(
+                Triple(date, start, ScheduleBoundaryKind.START),
+                Triple(endDate, end, ScheduleBoundaryKind.END)
+            )) {
+                for (at in ScheduleBoundaryCalculator.resolveLocalBoundaryInstants(day, minute, zone)) {
+                    if (at.isAfter(now)) candidates += ScheduleBoundary(kind, day, minute, zone.id, at)
+                }
             }
         }
 

@@ -1,4 +1,6 @@
 plugins {
+    id("com.google.devtools.ksp") version "2.0.21-1.0.28"
+    id("org.jetbrains.kotlin.plugin.serialization") version "2.0.21"
     id("com.android.application") version "8.7.2"
     id("org.jetbrains.kotlin.android") version "2.0.21"
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
@@ -39,9 +41,10 @@ android {
     defaultConfig {
         applicationId = "com.focusguard.app"
         minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 35
-        versionCode = 10506
-        versionName = "1.5.6"
+        versionCode = 20000
+        versionName = "2.0.0"
     }
 
     signingConfigs {
@@ -67,6 +70,8 @@ android {
         }
     }
 
+    packaging.jniLibs.keepDebugSymbols += "**/libandroidx.graphics.path.so"
+
     buildFeatures {
         compose = true
     }
@@ -85,7 +90,20 @@ android {
     }
 }
 
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+
 dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.core:core-splashscreen:1.0.1")
+    androidTestImplementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
