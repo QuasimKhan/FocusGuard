@@ -11,11 +11,13 @@ import kotlinx.coroutines.*
 class FocusAccessibilityService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private val throttle = WindowContentEventThrottle(250)
+    private val settingsThrottle = WindowContentEventThrottle(250)
     private var packages = emptySet<String>()
     private var windowId = -1
     private var candidate = ""
     private var exiting: Pair<String,Long>? = null
     private var lastBack = 0L
+    private var lastSettingsGuard = 0L
     private var startup: Job? = null
 
     private val browserUrlBarIds = mapOf(
@@ -48,9 +50,16 @@ class FocusAccessibilityService : AccessibilityService() {
 
     fun refresh() {
         val state = repo.state.value ?: return
+        val now = repo.now()
         val active = state.runtime.ready && state.settings.master && state.runtime.banking == null
+        val settingsGuard = active && SettingsTamperGuard.shouldGuardSettings(
+            state, now, now.elapsed < GuardRuntime.repairUntil
+        )
         val wanted = AccessibilityServiceScopeBuilder.buildMonitoredPackages(
-            active && state.settings.feeds, active && state.settings.inspectBrowsers)
+            feeds = active && state.settings.feeds,
+            browser = active && state.settings.inspectBrowsers,
+            settingsGuard = settingsGuard
+        )
         if (wanted != packages || wanted.isEmpty()) {
             reset()
             packages = wanted
@@ -74,9 +83,18 @@ class FocusAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
-        if (pkg !in packages || ProtectedApps.contains(pkg)) return
+        if (pkg !in packages || BuiltInCompatibilityPackages.contains(pkg)) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
+        if (pkg in SettingsTamperGuard.settingsPackages) {
+            inspectSettingsWindow(
+                pkg = pkg,
+                eventWindowId = event.windowId,
+                isWindowStateChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            )
+            return
+        }
+        if (ProtectedApps.contains(pkg)) return
         if (candidate != pkg || windowId != event.windowId) {
             throttle.reset()
             candidate = pkg
@@ -84,6 +102,102 @@ class FocusAccessibilityService : AccessibilityService() {
         }
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) GuardRuntime.hybrid?.wake()
         inspect(pkg)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun inspectSettingsWindow(pkg: String, eventWindowId: Int, isWindowStateChange: Boolean) {
+        val state = repo.state.value ?: return
+        val now = repo.now()
+        if (!SettingsTamperGuard.shouldGuardSettings(state, now, now.elapsed < GuardRuntime.repairUntil)) {
+            refresh()
+            return
+        }
+        if (!getSystemService(PowerManager::class.java).isInteractive ||
+            getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        if (isWindowStateChange) {
+            settingsThrottle.reset()
+        } else if (!settingsThrottle.shouldProcess(pkg, now.elapsed)) {
+            return
+        }
+
+        val visibleTexts = mutableListOf<String>()
+        val matchedRootPackage = runCatching {
+            ownedResults(windows.orEmpty(), Build.VERSION.SDK_INT < 33, { it.recycle() }) { owned ->
+                val window = owned.firstOrNull {
+                    it.isFocused && it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                        !it.isInPictureInPictureMode &&
+                        (eventWindowId < 0 || it.id == eventWindowId || isWindowStateChange)
+                } ?: owned.firstOrNull {
+                    it.isFocused && it.type == AccessibilityWindowInfo.TYPE_APPLICATION
+                } ?: return@ownedResults null
+                val root = window.root ?: return@ownedResults null
+                nodes(listOf(root)) {
+                    val rootPkg = root.packageName?.toString()
+                    if (!SettingsTamperGuard.isMatchingSettingsWindow(pkg, rootPkg, window.id, root.windowId)) {
+                        return@nodes null
+                    }
+                    collectSettingsTexts(root, 0, visibleTexts)
+                    rootPkg
+                }
+            }
+        }.getOrNull() ?: runCatching {
+            val activeRoot = rootInActiveWindow ?: return@runCatching null
+            nodes(listOf(activeRoot)) {
+                val rootPkg = activeRoot.packageName?.toString()
+                if (rootPkg != pkg || BuiltInCompatibilityPackages.contains(rootPkg)) return@nodes null
+                collectSettingsTexts(activeRoot, 0, visibleTexts)
+                rootPkg
+            }
+        }.getOrNull()
+
+        if (matchedRootPackage == null || visibleTexts.isEmpty()) return
+
+        val appLabel = runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(packageName, 0)).toString()
+        }.getOrDefault("FocusGuard")
+        val target = SettingsTamperGuard.matchWindow(
+            pkg = pkg,
+            state = state,
+            now = now,
+            repairing = now.elapsed < GuardRuntime.repairUntil,
+            focusGuardLabel = appLabel,
+            focusGuardPackage = packageName,
+            visibleTexts = visibleTexts
+        )
+        if (target == SettingsTamperGuard.TamperTarget.NONE) return
+        if (now.elapsed - lastSettingsGuard < 800L) return
+        lastSettingsGuard = now.elapsed
+
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        val lockIntent = Route.LOCK.intent(this)
+        runCatching { startActivity(lockIntent) }.onFailure {
+            val message = when (target) {
+                SettingsTamperGuard.TamperTarget.DEVICE_ADMIN ->
+                    "Device admin stays locked until your active session or lock ends."
+                SettingsTamperGuard.TamperTarget.APP_INFO,
+                SettingsTamperGuard.TamperTarget.NONE ->
+                    "FocusGuard App info is protected during your active session or lock."
+            }
+            FocusNotifier.lockReminder(this, message, Route.LOCK)
+        }
+    }
+
+    private fun collectSettingsTexts(
+        node: AccessibilityNodeInfo?,
+        depth: Int,
+        out: MutableList<String>
+    ) {
+        if (node == null || depth > 14 || out.size >= 180 || node.isPassword) return
+        node.text?.toString()?.takeIf(String::isNotBlank)?.let(out::add)
+        node.contentDescription?.toString()?.takeIf(String::isNotBlank)?.let(out::add)
+        val count = node.childCount
+        for (i in 0 until count) {
+            if (out.size >= 180) break
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            nodes(listOf(child)) {
+                collectSettingsTexts(child, depth + 1, out)
+            }
+        }
     }
 
     private val followUp = Runnable { inspect(candidate) }
@@ -204,6 +318,7 @@ class FocusAccessibilityService : AccessibilityService() {
         windowId = -1
         exiting = null
         throttle.reset()
+        settingsThrottle.reset()
         if (intervention.domain != null) intervention.removeFor(this)
     }
 

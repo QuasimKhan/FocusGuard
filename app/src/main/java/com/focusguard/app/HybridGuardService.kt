@@ -94,6 +94,7 @@ class HybridGuardService : Service() {
         var notice: String? = null
         var lastWrite = 0L
         var refreshRolesAt = 0L
+        var lastSettingsScope: Boolean? = null
         val pending = mutableListOf<ObservedInterval>()
         val instance = UUID.randomUUID().mostSignificantBits
         while (currentCoroutineContext().isActive) {
@@ -123,6 +124,13 @@ class HybridGuardService : Service() {
             val active = if (events == null) null else tracker.current
             GuardRuntime.guard.value = events != null
             val state = repo.reconcile()
+            val settingsScopeNow = SettingsTamperGuard.shouldGuardSettings(
+                state, now, now.elapsed < GuardRuntime.repairUntil
+            )
+            if (settingsScopeNow != lastSettingsScope) {
+                lastSettingsScope = settingsScopeNow
+                withContext(Dispatchers.Main.immediate) { GuardRuntime.accessibility?.refresh() }
+            }
             val pkg = active?.pkg
             GuardRuntime.foreground = pkg
             if (pkg == null) {

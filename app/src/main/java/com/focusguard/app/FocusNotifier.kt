@@ -16,7 +16,8 @@ enum class Destination(val label: String) {
 
 enum class Route(val page: Destination) {
     HOME(Destination.FOCUS), APPS(Destination.BLOCK), WEB(Destination.BLOCK), TIMER(Destination.STUDY),
-    SCHEDULE(Destination.STUDY), STATS(Destination.INSIGHTS), HEALTH(Destination.SETTINGS), RELEASES(Destination.SETTINGS);
+    SCHEDULE(Destination.STUDY), STATS(Destination.INSIGHTS), HEALTH(Destination.SETTINGS),
+    LOCK(Destination.SETTINGS), RELEASES(Destination.SETTINGS);
 
     fun intent(context: Context) = Intent(context, MainActivity::class.java)
         .setAction("com.focusguard.app.OPEN.$name")
@@ -149,6 +150,9 @@ object FocusNotifier {
 
     fun reminder(context: Context, body: String) =
         post(context,202,builder(context,Kind.NUDGE,"A moment to refocus",body,Route.TIMER))
+
+    fun lockReminder(context: Context, body: String, route: Route = Route.LOCK) =
+        post(context,210,builder(context,Kind.NUDGE,"FocusGuard is locked",body,route))
 
     fun reconnect(context: Context) = post(context,207,builder(context,Kind.BANK,"Pause ended",
         "Turn on video and address filters when you’re ready.",Route.HEALTH))

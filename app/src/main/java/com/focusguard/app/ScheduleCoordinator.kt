@@ -69,7 +69,9 @@ object ScheduleCoordinator {
         }
         if (a.banking != null && b.banking == null && !GuardRuntime.connected.value)
             FocusNotifier.reconnect(context)
-        if (old.settings != next.settings || a.ready != b.ready || a.strict != b.strict || a.banking != b.banking) {
+        if (old.settings != next.settings || a.ready != b.ready || a.strict != b.strict || a.banking != b.banking ||
+            a.session?.id != b.session?.id || a.session?.rest != b.session?.rest ||
+            a.session?.locked != b.session?.locked || a.recovering != b.recovering) {
             GuardRuntime.refresh(context)
         }
         if (old.settings != next.settings || a.session != b.session || a.banking != b.banking ||

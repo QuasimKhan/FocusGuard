@@ -60,7 +60,13 @@ fun ArmorTab(state: FocusState, audit: PermissionAudit, route: Route, go: (Route
     val accessLocked = state.protectingAccess(now)
     val issue = audit.issue(state,now)
     var modal by rememberSaveable(route) {
-        mutableStateOf(if (route == Route.RELEASES) Setting.RELEASES else null)
+        mutableStateOf(
+            when (route) {
+                Route.RELEASES -> Setting.RELEASES
+                Route.LOCK -> Setting.LOCK
+                else -> null
+            }
+        )
     }
     var pause by rememberSaveable { mutableStateOf(false) }
     val close: () -> Unit = { modal = null }
@@ -220,8 +226,11 @@ private fun StrictControls(state: FocusState, audit: PermissionAudit, close: () 
             repo.update { s,t -> s.reconcile(t).cancelUnlock(live.unlockId.orEmpty()) }
         }
     }
+    if (state.protectingAccess(now) && !state.modes(now).strict) ActiveLockSummary(state,now)
     if (state.active(now)) Note("Study hours active")
-    live.session?.takeIf { it.locked }?.let { Note("Session locked · ${timerText(it.timer.remaining(now))}") }
+    live.session?.takeIf { !it.rest }?.let {
+        Note((if (it.locked) "Session locked" else "Focus session active") + " · ${timerText(it.timer.remaining(now))}")
+    }
 }
 
 @Composable

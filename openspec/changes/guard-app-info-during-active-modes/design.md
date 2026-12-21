@@ -43,13 +43,16 @@ Paths below are relative to `app/src/main/java/com/focusguard/app/`. Line number
 
 ## Decisions
 
-### 1. Treat external denial as a separate platform capability
+### 1. Scoped Accessibility anti-tamper override for active Study Mode and Strict Lock
 
-A supported implementation would require Android or a manufacturer to own the decision at page entry and resume. It must identify the exact page, package and Android user, honor the user's mode choice, and independently end any restriction when its authorization expires. Unknown identity, stale policy or provider loss must leave access available. Require independent owner recovery and evidence from the [external scenarios](specs/app-info-access/spec.md). No such supported provider has been identified for the current APK. Describe external protection as unavailable. Do not create a simulated switch or ship a speculative integration.
+> **User override:** Per explicit owner instruction, the previous "Keep Settings outside Accessibility scope" constraint is overridden for active locks and non-break focus sessions.
 
-[Ordinary Device Admin](https://developer.android.com/work/device-admin) adds a deactivation step. [Managed package controls](https://developer.android.com/reference/android/app/admin/DevicePolicyManager#setUserControlDisabledPackages(android.content.ComponentName,%20java.util.List%3Cjava.lang.String%3E)) cover specific operations with different privileges. Neither supplies this per-page veto. A reminder after entry would miss the acceptance criterion. Screen text guesses would misidentify search results, other profiles and translated layouts. Keep Settings outside Accessibility scope. [Google Play's Accessibility policy](https://support.google.com/googleplay/android-developer/answer/16558241?hl=en) also restricts interference with disabling and uninstalling apps. The platform limitation applies independently of the distribution channel.
+- Include `com.android.settings` and common OEM equivalents (`com.miui.securitycenter`, `com.coloros.safecenter`, `com.samsung.android.lool`, etc.) in `AccessibilityServiceInfo.packageNames` **only** when `state.runtime.ready && state.settings.master && state.runtime.banking == null && state.protectingAccess(now)` (i.e., `state.locked(now)` or a non-break work session).
+- Inspect only FocusGuard's own App info (`FocusGuard` / `com.focusguard.app` alongside `Force stop`, `Uninstall`, or `Clear storage`/`Clear data`) or FocusGuard's Device Admin deactivation screen (excluding activation screens, general admin lists, other apps, lookalikes, Wi-Fi, Battery, and multi-app lists).
+- On match, immediately call `performGlobalAction(GLOBAL_ACTION_HOME)` and launch FocusGuard's lock/cooldown screen (`Route.LOCK`), falling back to a notification link if background launch is blocked by an OEM.
+- Keep `BuiltInCompatibilityPackages` permanently excluded from Accessibility scope, and keep Banking & Travel Pause disconnecting Accessibility cleanly (`disableSelf()`) so UPI/IRCTC apps remain usable when paused.
 
-Keep the existing Strict-only clock and DNS reminders separate. They must never count as detecting App info. Clear an obsolete Strict reminder from health status on release without discarding unrelated service errors.
+Keep the existing Strict-only clock and DNS reminders separate. Clear an obsolete Strict reminder from health status on release without discarding unrelated service errors.
 
 ### 2. Derive one live set of reasons
 
