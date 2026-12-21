@@ -27,7 +27,7 @@ object ScheduleCoordinator {
         val runtime = state.runtime
         val settings = state.settings
         val candidates = buildList {
-            if (settings.master) ScheduleSlotEvaluator.nextGlobalBoundary(settings.windows,Instant.ofEpochMilli(now.wall),now.zone)
+            if (settings.master) ScheduleSlotEvaluator.nextGlobalBoundary(state.eligibleWindows(),Instant.ofEpochMilli(now.wall),now.zone)
                 ?.let { add(it.at.toEpochMilli() - now.wall) }
             runtime.session?.let { session ->
                 val left = session.timer.remaining(now)
@@ -36,7 +36,7 @@ object ScheduleCoordinator {
             }
             runtime.banking?.let { add(it.remaining(now)) }
             runtime.unlocking?.let { add(it.remaining(now,true)) }
-            runtime.recovering?.remaining(now,true)?.takeIf { it > 0 || !state.fixed }?.let { add(it) }
+            runtime.recovering?.remaining(now,true)?.takeIf { it > 0 || !state.modes(now).fixed }?.let { add(it) }
             if (settings.profile.dailyDigestEnabled && runtime.ready) {
                 val evening = now.local.toLocalDate().atTime(20,0).atZone(now.zone)
                 val next = if (evening.isAfter(now.local)) evening else evening.plusDays(1)
@@ -79,24 +79,29 @@ object ScheduleCoordinator {
     suspend fun check(context: Context) {
         val repo = context.repo
         repo.initialize().join()
-        val state = repo.reconcile()
-        val now = repo.now()
-        val active = state.active(now)
-        val mark = if (active) "on" else "off"
-        val today = now.local.toLocalDate()
+        repo.refreshEligibility()
+        var active = false
         var transition = false
         var digest = false
-        val next = repo.transact { current, _ ->
+        val next = repo.transact { previous, now ->
+            val current = previous.reconcile(now)
+            active = current.active(now)
+            val mark = if (active) "on" else "off"
+            val today = now.local.toLocalDate()
             val live = current.runtime
             transition = live.boundary.isNotEmpty() && live.boundary != mark && current.settings.master
             digest = live.ready && current.settings.profile.dailyDigestEnabled &&
                 now.local.hour >= 20 && live.lastRecap != today.toString()
             current.copy(runtime = live.copy(boundary = mark, lastRecap = if (digest) today.toString() else live.lastRecap))
         }
-        if (transition) FocusNotifier.transition(context,next,active)
-        if (digest) FocusNotifier.digest(context,next.settings.profile,next.day(today))
-        FocusNotifier.timer(context,next.runtime.session,now)
-        arm(context,next)
+        repo.ifCurrent(next) {
+            val now = repo.now()
+            val today = now.local.toLocalDate()
+            if (transition) FocusNotifier.transition(context,next,active)
+            if (digest) FocusNotifier.digest(context,next.settings.profile,next.day(today))
+            FocusNotifier.timer(context,next.runtime.session,now)
+            arm(context,next)
+        }
         GuardRuntime.refresh(context)
     }
 }

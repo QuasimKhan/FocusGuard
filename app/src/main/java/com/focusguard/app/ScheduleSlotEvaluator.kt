@@ -35,7 +35,31 @@ data class SlotEvaluationResult(
     val endsAt: Instant? = null
 )
 
+/** Snapshot of the launchable packages and essential roles at the last successful refresh. */
+data class ScheduleEligibility(
+    val installed: Set<String>? = null,
+    val exempt: Set<String> = emptySet(),
+    val uncertain: Boolean = false
+) {
+    fun refreshed(packages: Set<String>?, roles: Set<String>, rolesKnown: Boolean = true) =
+        ScheduleEligibility(packages ?: installed ?: emptySet(), roles, !rolesKnown || packages == null)
+
+    fun effective(slots: List<StudyScheduleSlot>): List<StudyScheduleSlot> = slots.mapNotNull { slot ->
+        if (!slot.enabled || slot.daysOfWeekMask == 0) return@mapNotNull null
+        val allowed = slot.packages.filterTo(mutableSetOf()) { it !in exempt && (installed == null || it in installed) }
+        when {
+            allowed.isEmpty() -> null
+            allowed == slot.packages -> slot
+            else -> slot.copy(packages = allowed)
+        }
+    }
+}
+
 object ScheduleSlotEvaluator {
+    fun active(slot: StudyScheduleSlot, now: LocalDateTime) = slot.enabled && slot.packages.isNotEmpty() &&
+        isSlotActiveAt(slot, now.toLocalDate(), now.hour * 60 + now.minute)
+
+
     fun evaluatePackage(
         packageName: String,
         slots: List<StudyScheduleSlot>,
@@ -81,13 +105,7 @@ object ScheduleSlotEvaluator {
         slots: List<StudyScheduleSlot>,
         now: LocalDateTime = LocalDateTime.now()
     ): Boolean {
-        val currentMinute = now.hour * 60 + now.minute
-        val today = now.toLocalDate()
-        return slots.any { slot ->
-            slot.enabled &&
-                slot.packages.isNotEmpty() &&
-                isSlotActiveAt(slot, today, currentMinute)
-        }
+        return slots.any { active(it, now) }
     }
 
     fun nextGlobalBoundary(

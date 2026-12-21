@@ -1,3 +1,6 @@
+import java.io.DataOutputStream
+import java.util.zip.CRC32
+
 plugins {
     id("com.google.devtools.ksp") version "2.0.21-1.0.28"
     id("org.jetbrains.kotlin.plugin.serialization") version "2.0.21"
@@ -70,6 +73,9 @@ android {
         }
     }
 
+    // Only the generated index belongs in the APK. Keep the editable list in source control.
+    androidResources.ignoreAssetsPatterns.add("blocked_domains.txt")
+
     packaging.jniLibs.keepDebugSymbols += "**/libandroidx.graphics.path.so"
 
     buildFeatures {
@@ -88,6 +94,60 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+@CacheableTask
+abstract class CompileDomainIndex : DefaultTask() {
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val source: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @TaskAction
+    fun compile() {
+        val hosts = source.get().asFile.useLines { lines ->
+            lines.map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() && !it.startsWith('#') }
+                .map { it.removePrefix("www.").trimEnd('.') }
+                .onEach { host ->
+                    require(host.length in 1..253 && host.all { it.code in 33..126 }) {
+                        "Use ASCII hostnames (punycode for international domains) in blocked_domains.txt"
+                    }
+                }.toHashSet()
+        }
+        // The matcher walks parents but never tests a bare TLD.
+        val keys = hosts.filter { host ->
+            var dot = host.indexOf('.')
+            while (dot >= 0 && host.indexOf('.', dot + 1) >= 0) {
+                if (host.substring(dot + 1) in hosts) return@filter false
+                dot = host.indexOf('.', dot + 1)
+            }
+            true
+        }.sorted()
+        require(keys.isNotEmpty())
+        val lengths = ByteArray(keys.size) { keys[it].length.toByte() }
+        val bytes = keys.joinToString("").toByteArray(Charsets.US_ASCII)
+        val checksum = CRC32().apply { update(lengths); update(bytes) }
+        val target = output.file("domains.idx").get().asFile
+        target.parentFile.mkdirs()
+        DataOutputStream(target.outputStream().buffered()).use { out ->
+            out.writeInt(0x46474431) // FGD1
+            out.writeInt(keys.size)
+            out.writeInt(bytes.size)
+            out.writeInt(checksum.value.toInt())
+            out.write(lengths)
+            out.write(bytes)
+        }
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val index = tasks.register<CompileDomainIndex>("compile${variant.name.replaceFirstChar { it.uppercase() }}DomainIndex") {
+        source.set(layout.projectDirectory.file("src/main/assets/blocked_domains.txt"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(index, CompileDomainIndex::output)
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }

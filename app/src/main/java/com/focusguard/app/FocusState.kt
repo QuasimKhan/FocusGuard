@@ -17,7 +17,8 @@ data class SettingsData(
     val profile: UserPersonalization = UserPersonalization(),
     val master: Boolean = true,
     val feeds: Boolean = true,
-    val web: Boolean = false,
+    val web: Boolean = false, // DNS VPN only
+    val browserAdult: Boolean = true,
     val modes: Map<String, LockAction> = emptyMap(),
     val domains: Set<String> = emptySet(),
     val windows: List<StudyScheduleSlot> = emptyList(),
@@ -31,7 +32,9 @@ data class SettingsData(
     val checkIn: Boolean = false,
     val nudges: Boolean = true,
     val cooldown: Int = 60
-)
+) {
+    val inspectBrowsers get() = browserAdult || domains.isNotEmpty()
+}
 
 @Serializable
 data class Day(
@@ -80,6 +83,22 @@ data class Session(
 )
 
 @Serializable
+data class RecoveryReview(
+    val windows: List<StudyScheduleSlot>,
+    val id: String = UUID.randomUUID().toString(),
+    val waited: Boolean = false
+)
+
+data class ActiveModes(
+    val strict: Boolean, val unlockMs: Long?, val work: Session?,
+    val windows: List<StudyScheduleSlot>, val recoveryMs: Long?
+) {
+    val fixed get() = strict || work?.locked == true
+    val locked get() = fixed || windows.isNotEmpty()
+    val protected get() = locked || work != null
+}
+
+@Serializable
 data class RuntimeData(
     val ready: Boolean = false,
     val strict: Boolean = false,
@@ -92,15 +111,28 @@ data class RuntimeData(
     val lastRecap: String = "",
     val autoStart: Boolean = false,
     val askedAlerts: Boolean = false,
-    val lastNudge: Long = 0
-)
+    val lastNudge: Long = 0,
+    val unlockId: String? = null,
+    val recoveryReview: RecoveryReview? = null
+) {
+    val hasDeadlines get() = session != null || unlocking != null || banking != null || recovering != null
+}
 
 data class FocusState(
     val settings: SettingsData = SettingsData(),
     val runtime: RuntimeData = RuntimeData(),
     val days: Map<String, Day> = emptyMap(),
-    val revision: Long = 0
+    val revision: Long = 0,
+    // Derived for this installation. Neither inventory nor authorization belongs in a backup.
+    val eligibility: ScheduleEligibility = ScheduleEligibility(),
+    val accessVersion: Long = 0
 ) {
+    fun accessChanged(other: FocusState) = settings != other.settings || eligibility != other.eligibility ||
+        runtime.strict != other.runtime.strict || runtime.unlockId != other.runtime.unlockId ||
+        runtime.recoveryReview?.id != other.runtime.recoveryReview?.id ||
+        runtime.session?.id != other.runtime.session?.id || runtime.boundary != other.runtime.boundary ||
+        runtime.ready != other.runtime.ready
+
     fun day(date: LocalDate) = days[date.toString()] ?: Day()
     fun record(date: LocalDate, change: (Day) -> Day) =
         copy(days = days + (date.toString() to change(day(date))))
@@ -115,16 +147,76 @@ data class FocusState(
         return count
     }
 
-    fun active(now: Now) = runtime.ready && settings.master && ScheduleSlotEvaluator.isAnySlotCurrentlyActive(settings.windows, now.local.toLocalDateTime())
-    val fixed get() = runtime.strict || runtime.session?.locked == true
-    fun locked(now: Now) = fixed || active(now)
+    private fun Deadline.sane(now: Now) =
+        started >= 0 && wall > 0 && (boot != now.boot || started <= now.elapsed)
+
+    private fun validSession(now: Now) = runtime.session?.takeIf {
+        it.minutes in 1..180 && it.timer.duration in 1..(it.minutes * 60_000L) &&
+            it.timer.sane(now) && !(it.rest && it.locked)
+    }
+
+    private fun validUnlock(now: Now) = runtime.unlocking?.takeIf {
+        runtime.strict && it.sane(now) && it.duration in 1..(settings.cooldown * 60_000L)
+    }
+
+    private fun validRecovery(now: Now): Deadline? {
+        val wait = runtime.recovering ?: return null
+        if (!wait.sane(now) || wait.duration !in 0..900_000L) return null
+        val review = runtime.recoveryReview
+        if (review != null) {
+            if (review.id.isBlank() || review.windows.isEmpty() || review.waited != (wait.duration == 0L)) return null
+        } else if (wait.duration == 0L) {
+            // Old releases wrote zero only after a completed wait was held by another lock.
+            if (!(runtime.strict || runtime.session?.locked == true) ||
+                (wait.boot == now.boot && wait.started == now.elapsed)) return null
+        }
+        return wait
+    }
+
+    fun invalidDeadline(now: Now) = (runtime.unlocking != null && validUnlock(now) == null) ||
+        (runtime.recovering != null && validRecovery(now) == null) ||
+        (runtime.session != null && validSession(now) == null)
+
+    private fun reviewedWindows() = runtime.recoveryReview?.windows ?: settings.windows.filter { it.enabled }
+
+    fun eligibleWindows() = if (!runtime.ready || !settings.master) emptyList()
+        else eligibility.effective(settings.windows)
+
+    fun effectiveWindows(now: Now): List<StudyScheduleSlot> {
+        if (runtime.recovering == null) return eligibleWindows()
+        val modes = modes(now)
+        return if (modes.recoveryMs == 0L && !modes.fixed) unsuspendedWindows() else eligibleWindows()
+    }
+
+    private fun unsuspendedWindows(): List<StudyScheduleSlot> {
+        val reviewed = reviewedWindows().toSet()
+        return eligibility.effective(settings.windows.filterNot { it in reviewed })
+            .takeIf { runtime.ready && settings.master }.orEmpty()
+    }
+
+    /** Pure projection at a single instant. Only reconcile() can finish a phase or suspend windows. */
+    fun modes(now: Now): ActiveModes {
+        val unlock = validUnlock(now)?.remaining(now, true)?.takeIf { it > 0 }
+        val strict = runtime.strict && (runtime.unlocking == null || unlock != null)
+        val work = validSession(now)?.takeIf { !it.rest && it.timer.remaining(now) > 0 }
+        val recovery = validRecovery(now)?.remaining(now, true)
+        val suspending = recovery == 0L && !strict && work?.locked != true
+        val available = if (suspending) unsuspendedWindows() else eligibleWindows()
+        val windows = available.filter { ScheduleSlotEvaluator.active(it,now.local.toLocalDateTime()) }
+        return ActiveModes(strict, unlock, work, windows, recovery)
+    }
+
+    fun active(now: Now) = modes(now).windows.isNotEmpty()
+    fun locked(now: Now) = modes(now).locked
+    fun protectingAccess(now: Now) = modes(now).protected
 
     fun changeSettings(next: SettingsData, now: Now): FocusState {
         val old = settings
-        if (fixed && old.modes.any { (pkg, mode) -> (next.modes[pkg] ?: LockAction.ALLOW).ordinal < mode.ordinal }) return this
-        if (runtime.strict && old.profile.allowBankingPauseDuringStrictLock != next.profile.allowBankingPauseDuringStrictLock) return this
-        if (locked(now)) {
+        if (protectingAccess(now)) {
+            if (old.modes.any { (pkg, mode) -> (next.modes[pkg] ?: LockAction.ALLOW).ordinal < mode.ordinal }) return this
+            if (old.profile.allowBankingPauseDuringStrictLock != next.profile.allowBankingPauseDuringStrictLock) return this
             if (old.master && !next.master || old.feeds && !next.feeds || old.web && !next.web ||
+                old.browserAdult && !next.browserAdult ||
                 !next.domains.containsAll(old.domains) || old.cooldown != next.cooldown) return this
             for (window in old.windows) {
                 val replacement = next.windows.find { it.id == window.id } ?: return this
@@ -137,12 +229,29 @@ data class FocusState(
     }
 
     fun requestUnlock(now: Now) = if (!runtime.strict || runtime.unlocking != null) this
-        else copy(runtime = runtime.copy(unlocking = now.after(settings.cooldown)))
+        else copy(runtime = runtime.copy(unlocking = now.after(settings.cooldown), unlockId = UUID.randomUUID().toString()))
 
-    fun recover(now: Now) = if (runtime.recovering != null || !active(now)) this
-        else copy(runtime = runtime.copy(recovering = now.after(15)))
+    fun cancelUnlock(id: String) = if (runtime.unlockId != id) this
+        else copy(runtime = runtime.copy(unlocking = null, unlockId = null))
 
-    fun pauseBanking(now: Now) = if (runtime.banking != null || runtime.strict && !settings.profile.allowBankingPauseDuringStrictLock) this
+    fun recover(now: Now, reviewed: List<StudyScheduleSlot> = settings.windows): FocusState {
+        if (runtime.recovering != null || !active(now) || reviewed != settings.windows) return this
+        return copy(runtime = runtime.copy(recovering = now.after(15),
+            recoveryReview = RecoveryReview(reviewed.filter { it.enabled })))
+    }
+
+    fun extendRecovery(id: String, reviewed: List<StudyScheduleSlot>): FocusState {
+        val previous = runtime.recoveryReview ?: return this
+        if (id != previous.id || reviewed != settings.windows || runtime.recovering == null) return this
+        val enabled = reviewed.filter { it.enabled }
+        if (enabled.isEmpty() || enabled == previous.windows) return this
+        return copy(runtime = runtime.copy(recoveryReview = RecoveryReview(enabled,waited = previous.waited)))
+    }
+
+    fun cancelRecovery(id: String) = if (runtime.recoveryReview?.id != id) this
+        else copy(runtime = runtime.copy(recovering = null, recoveryReview = null))
+
+    fun pauseBanking(now: Now) = if (runtime.banking != null || locked(now) && !settings.profile.allowBankingPauseDuringStrictLock) this
         else copy(runtime = runtime.copy(banking = now.after(15)))
 
     fun start(now: Now, goal: String, rest: Boolean = false): FocusState {
@@ -159,21 +268,20 @@ data class FocusState(
     }
 
     fun reconcile(now: Now): FocusState {
+        if (!runtime.hasDeadlines) return this
         var state = this
         var live = runtime
         fun Deadline.rebase(strict: Boolean = false): Deadline? {
             val left = remaining(now, strict)
             if (left == 0L) return null
-            return if (boot != now.boot || started > now.elapsed || strict && duration - left >= 60_000L)
+            return if (boot != now.boot || started > now.elapsed || duration - left >= 60_000L)
                 checkpoint(now, strict) else this
         }
-        val wait = live.unlocking?.takeIf { live.strict && it.duration <= settings.cooldown * 60_000L }?.rebase(true)
+        val wait = validUnlock(now)?.rebase(true)
         live = live.copy(strict = live.strict && (live.unlocking == null || wait != null),
-            unlocking = wait, banking = live.banking?.rebase())
-        val phase = live.session?.takeIf {
-            it.minutes in 1..180 && it.timer.duration in 1..(it.minutes * 60_000L) &&
-                it.timer.started >= 0 && it.timer.wall > 0 && !(it.rest && it.locked)
-        }
+            unlocking = wait, banking = live.banking?.rebase(),
+            unlockId = if (wait == null) null else live.unlockId ?: UUID.randomUUID().toString())
+        val phase = validSession(now)
         if (phase == null) live = live.copy(session = null)
         else {
             val clock = phase.timer.rebase()
@@ -196,17 +304,22 @@ data class FocusState(
                 live = live.copy(session = phase.copy(timer = clock, checked = checked))
             }
         }
-        live.recovering?.let {
-            val left = it.takeIf { deadline -> deadline.duration <= 15 * 60_000L }?.rebase(true)
-            if (left == null && !live.strict && live.session?.locked != true) {
-                state = state.copy(settings = settings.copy(windows = settings.windows.map { slot -> slot.copy(enabled = false) }))
-                live = live.copy(recovering = null)
-            } else {
-                // Preserve an elapsed recovery while another lock runs, including across reboots.
-                live = live.copy(recovering = left ?: it.copy(duration = 0))
+        if (live.recovering != null) {
+            val request = validRecovery(now)
+            val left = request?.rebase(true)
+            val review = live.recoveryReview ?: RecoveryReview(reviewedWindows())
+            live = when {
+                request == null || review.windows.isEmpty() -> live.copy(recovering = null, recoveryReview = null)
+                left == null && !live.strict && live.session?.locked != true -> {
+                    val suspended = settings.windows.map { if (it in review.windows) it.copy(enabled = false) else it }
+                    state = state.copy(settings = settings.copy(windows = suspended))
+                    live.copy(recovering = null, recoveryReview = null)
+                }
+                else -> live.copy(recovering = left ?: request.copy(duration = 0),
+                    recoveryReview = review.copy(waited = left == null))
             }
         }
-        return state.copy(runtime = live)
+        return if (state.runtime == live) state else state.copy(runtime = live)
     }
 
     fun usage(pkg: String, fromMs: Long, untilMs: Long, zone: ZoneId, distracting: Boolean): FocusState {

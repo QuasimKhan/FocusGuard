@@ -27,4 +27,12 @@ class PomodoroActionReceiverTest {
     }
     @Test fun lateReceiverSkipsElapsedBreak() = assertNull(state.reconcile(noon.later(31)).runtime.session)
     @Test fun noExtraCreditForBreak() = assertEquals(25,state.reconcile(later).reconcile(noon.later(31)).days.values.single().focused)
+    @Test fun repeatedLateReceiversLeaveReplacementIntact() {
+        val done = state.reconcile(later)
+        val replacement = done.end(done.runtime.session!!.id).start(later,"New goal")
+        for (action in listOf("next","end","next")) {
+            assertEquals(replacement,PomodoroActionReceiver.applyAction(replacement,later,id,action))
+        }
+        assertEquals(1,replacement.days.values.single().sessions)
+    }
 }

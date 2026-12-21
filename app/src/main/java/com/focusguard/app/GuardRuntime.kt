@@ -23,7 +23,7 @@ class ForegroundTracker(private val multiResume: Boolean = true) {
         private set
     var epoch = 0L
         private set
-    val multiple get() = resumed.values.any { it.pkg != current?.pkg && !ProtectedApps.contains(it.pkg) }
+    val multiple get() = resumed.values.any { it.pkg != current?.pkg }
 
     private var measuredThrough: Long? = null
 
@@ -38,8 +38,14 @@ class ForegroundTracker(private val multiResume: Boolean = true) {
                 intervals.add(ObservedInterval(pkg,cursor,until))
             cursor = maxOf(cursor,until)
         }
-        for (event in events.sortedBy { it.time }) {
-            if (!seen.add(event) || event.time < (current?.time ?: 0L) - 1500L) continue
+        val ordered = if ((1 until events.size).any { events[it].time < events[it - 1].time })
+            events.sortedBy { it.time } else events
+        for (event in ordered) {
+            if (event.time < (current?.time ?: 0L) - 1500L) continue
+            // Only the trailing lookback can reappear. An hour of history must not grow the set.
+            if (event.time >= end - 3000) {
+                if (!seen.add(event)) continue
+            } else if (event in seen) continue
             close(minOf(end,event.time))
             val key = event.pkg to event.activity
             val previous = current
@@ -72,8 +78,34 @@ class ForegroundTracker(private val multiResume: Boolean = true) {
     }
 }
 
+/** Cache only the last immutable schedule lookup. Pass expiry remains a per-event decision. */
+internal class ScheduleLookup {
+    private data class Entry(
+        val pkg: String, val windows: List<StudyScheduleSlot>, val minute: Long,
+        val zone: java.time.ZoneId, val result: SlotEvaluationResult
+    )
+    @Volatile private var recent: Entry? = null
+    private val inactive = SlotEvaluationResult(false)
+
+    fun evaluate(pkg: String, windows: List<StudyScheduleSlot>, now: Now): SlotEvaluationResult {
+        if (windows.isEmpty()) return inactive
+        val minute = Math.floorDiv(now.wall, 60_000L)
+        recent?.let {
+            if (it.pkg == pkg && it.windows == windows && it.minute == minute && it.zone == now.zone)
+                return it.result
+        }
+        val local = now.local
+        val result = ScheduleSlotEvaluator.evaluatePackage(pkg, windows, local.toLocalDateTime(),
+            now.zone, local.toInstant())
+        recent = Entry(pkg, windows, minute, now.zone, result)
+        return result
+    }
+}
+
 object GuardRuntime {
+    private val schedule = ScheduleLookup()
     val passes = ConcurrentHashMap<String,Long>()
+    const val PANE_WARNING = "Can’t confirm the focused pane. Return to full screen for app protection."
     val problem = MutableStateFlow<String?>(null)
     val guard = MutableStateFlow(false)
     val connected = MutableStateFlow(false)
@@ -86,7 +118,7 @@ object GuardRuntime {
         val settings = state.settings
         if (!state.runtime.ready || !settings.master || ProtectedApps.contains(pkg))
             return LockDecision(LockAction.ALLOW,LockReason.NONE)
-        val slot = ScheduleSlotEvaluator.evaluatePackage(pkg,settings.windows,now.local.toLocalDateTime(),now.zone,now.local.toInstant())
+        val slot = schedule.evaluate(pkg, state.effectiveWindows(now), now)
         val mode = settings.modes[pkg] ?: LockAction.ALLOW
         val expiry = passes[pkg] ?: 0
         if (slot.active || mode != LockAction.PAUSE || now.elapsed >= expiry) passes.remove(pkg)
@@ -106,10 +138,11 @@ object GuardRuntime {
             if (useVpn && !DnsVpnService.isTunnelActive && !DnsVpnService.starting) {
                 runCatching { app.startForegroundService(Intent(app,DnsVpnService::class.java)) }
                     .onFailure { problem.value = "Open Block to restart website protection." }
-            } else if (!useVpn && (DnsVpnService.isTunnelActive || DnsVpnService.starting)) {
-                app.stopService(Intent(app,DnsVpnService::class.java))
+            } else if (!useVpn) {
+                DnsVpnService.disconnect(app)
             }
-            if (active && current.settings.web) DomainBlocklist.ensureLoaded(app)
+            if (active && (current.settings.web || current.settings.browserAdult && connected.value) &&
+                DomainBlocklist.ensureLoaded(app) == 0) problem.value = "Website list unavailable. Retry protection."
             if (useGuard && hybrid == null) {
                 runCatching { app.startForegroundService(Intent(app,HybridGuardService::class.java)) }
                     .onFailure { problem.value = "Open Settings to restart app protection." }
@@ -125,6 +158,10 @@ object GuardRuntime {
     }
 
     fun show(context: Context, pkg: String, decision: LockDecision, bounds: Rect?, domain: String? = null, visit: Long = 0) {
+        if (bounds?.isEmpty == true || ProtectedApps.contains(pkg) || (domain != null && bounds == null)) {
+            context.intervention.remove()
+            return
+        }
         val host = if (domain != null) accessibility
             else hybrid?.takeIf { UsageAccessMonitor.hasOverlayPermission(context) } ?: accessibility
         if (host == null) {

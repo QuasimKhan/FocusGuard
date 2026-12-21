@@ -7,7 +7,7 @@ Make protection predictable across simultaneous locks, permission changes, resta
 ## ADDED Requirements
 
 ### Requirement: Lock and pass precedence
-With protection on, exemptions SHALL win, followed by global Block or an active scheduled block, then Pause and its valid package-specific pass. Strict Lock, its cooldown and locked work SHALL prevent weakening protected rules. Active windows SHALL allow additions while protecting their times and existing membership.
+With protection on, exemptions SHALL win, followed by global Block or an active scheduled block, then Pause and its valid package-specific pass. Strict Lock, its cooldown, all running work timers and active study windows SHALL prevent weakening protected rules. Active windows SHALL allow additions while protecting their times and existing membership.
 
 #### Scenario: A new lock supersedes a pass
 - **WHEN** a scheduled block or global Block begins during a five-minute pass
@@ -57,8 +57,25 @@ Elapsed durations SHALL resist wall-clock changes within a boot. Reboot, process
 - **AND** after unlock the current state is reconciled, unavailable exact timing is disclosed and the next eligible check enforces missed boundaries
 
 ### Requirement: Consent-based uninstall protection
-Strict Lock and locked work SHALL offer Device Admin before starting, reflect actual activation, explain deactivation and leave Android recovery available. Any active schedule SHALL support the same finite recovery as a continuous schedule.
+FocusGuard SHALL verify active Device Admin before starting Strict Lock, a focus timer or a new schedule. It SHALL explain deactivation and leave Android recovery available. Any active schedule SHALL support the same finite recovery as a continuous schedule.
 
-#### Scenario: Admin denied or removed
-- **WHEN** the owner declines or revokes admin during a session
+#### Scenario: Admin denied
+- **WHEN** the owner declines activation
+- **THEN** the protected mode does not start and the owner can leave setup for that mode
+
+#### Scenario: Admin removed
+- **WHEN** the owner revokes admin during a session
 - **THEN** the interface distinguishes the session timer from uninstall protection, keeps the timer functional and never intercepts system Settings
+
+### Requirement: Protect FocusGuard settings and storage
+During Strict Lock including cooldown, any focus timer or active study hours, FocusGuard SHALL withhold its own App info shortcuts, admin removal and storage reset. It SHALL keep Android Settings, repairs and recovery accessible.
+
+#### Scenario: A lock overlaps a reset
+- **WHEN** Android delegates storage management to FocusGuard and a lock begins before reset confirmation
+- **THEN** the app cancels the reset, rechecks the current lock and admin status at commit and offers recovery
+- **AND** Banking and Travel Pause does not release the lock
+
+#### Scenario: Resume storage management
+- **WHEN** the last lock and work timer end and Device Admin is inactive
+- **THEN** the storage screen allows a confirmed reset of private app data
+- **AND** canceling preserves the data and an ordinary saved rule or break cannot prolong the restriction

@@ -20,16 +20,16 @@ First launch SHALL present a matching branded splash and welcome reveal, a choic
 - **AND** a completed setup skips the welcome on later launches
 
 ### Requirement: Guided feature access
-Setup SHALL offer individual actions, “Why we need this” sheets and live status for notifications, Usage Access, display over other apps, Accessibility, unrestricted battery and applicable OEM auto-start. It SHALL explain optional exact alarms, Device Admin and VPN consent.
+Setup SHALL offer individual actions, “Why we need this” sheets and live status for notifications, Usage Access, display over other apps, Accessibility, unrestricted battery and applicable OEM auto-start. Setup SHALL require Usage Access and either display permission or connected Accessibility. It SHALL explain optional exact alarms, Device Admin for protected modes and VPN consent.
 
 #### Scenario: Permission changes
 - **WHEN** the user grants, denies or revokes access, returns from system settings or a service connects or disconnects
 - **THEN** the affected row and feature status refresh without restart, distinguishing granted, connected, connecting, missing and restricted states
-- **AND** unavailable features explain what is missing while usable features and the dashboard remain accessible
+- **AND** unavailable features explain what is missing and the dashboard remains accessible after setup
 
 #### Scenario: System action is unavailable
 - **WHEN** a sideloaded installation encounters restricted settings, notifications are permanently denied or a requested activity is missing
-- **THEN** concise help routes to App Info, notification settings or general Settings as available and permits continuing without a repeated prompt
+- **THEN** concise help routes to available system panels, omitting App info during protected periods, and permits continuing without a repeated prompt
 
 ### Requirement: Independent battery and startup status
 Setup and Settings SHALL report battery exemption, manufacturer startup policy and Device Admin independently. A verified checkmark MUST represent an observable grant.
@@ -44,4 +44,4 @@ Setup SHALL explain the two app protection permissions separately from optional 
 
 #### Scenario: Missing battery panel
 - **WHEN** an OEM omits the per-app prompt
-- **THEN** the user receives an app-specific Settings fallback and manual guidance without a false checkmark
+- **THEN** the user receives an available battery settings fallback and manual guidance without a false checkmark

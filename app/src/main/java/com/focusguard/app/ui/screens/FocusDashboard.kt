@@ -39,35 +39,46 @@ import androidx.lifecycle.repeatOnLifecycle
 fun liveNow(seconds: Boolean = false): Now {
     val repo = LocalContext.current.repo
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var clock by remember { mutableStateOf(repo.now()) }
+    // A state update can arrive between ticks, including a newly checkpointed deadline.
+    // Observe ticks to schedule recomposition, then sample the same live clock as the writer.
+    val tick = remember { mutableLongStateOf(0L) }
     LaunchedEffect(owner,seconds) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
-                clock = repo.now()
-                delay(if (seconds) 1000L else 60_000L - clock.wall.mod(60_000L))
+                val wall = repo.now().wall
+                tick.longValue = wall
+                delay(if (seconds) 1000L else 60_000L - wall.mod(60_000L))
             }
         }
     }
-    return clock
+    tick.longValue
+    return repo.now()
 }
 
 @Composable
-fun LiveSession(session: Session, admin: Boolean) {
+fun LiveSession(session: Session, audit: PermissionAudit) {
     val repo = LocalContext.current.repo
     val left = session.timer.remaining(liveNow(true))
     Panel(if (session.rest) "Break" else session.goal.ifBlank { session.subject }) {
         Ring(1f - left / (session.minutes*60000f),"Session countdown",animate = false) {
             Text(timerText(left),style = type.titleLarge)
         }
-        if (session.locked) {
-            Note("Locked until the timer ends")
-            if (admin) StatusLabel("Uninstall protection on",true)
+        if (session.locked) Note("Locked until the timer ends")
+        if (!session.rest) {
+            if (!audit.adminKnown) Note("Couldn’t verify device admin. Review access to retry.")
+            else if (audit.admin) StatusLabel("Device admin active",true)
             else {
-                TextButton(rememberAdminRequest()) { Text("Enable uninstall protection") }
+                TextButton(rememberAdminRequest()) { Text("Enable device admin") }
             }
         }
-        else OutlinedButton({ repo.update { state,now -> state.reconcile(now).end(session.id) } }) {
-            Text(if (session.rest) "End break" else "End session")
+        if (!session.locked) {
+            var confirm by rememberSaveable(session.id) { mutableStateOf(false) }
+            val action = if (session.rest) "End break" else "End session"
+            OutlinedButton({ confirm = true }) { Text(action) }
+            if (confirm) ConfirmAction("$action?",if (session.rest) "Your break will finish now."
+                else "This incomplete session won’t count toward your daily goal.",action,{ confirm = false }) {
+                repo.update { state,now -> state.reconcile(now).end(session.id) }
+            }
         }
     }
 }
@@ -76,7 +87,7 @@ fun LiveSession(session: Session, admin: Boolean) {
 fun FocusDashboard(state: FocusState, audit: PermissionAudit, go: (Route) -> Unit) {
     val repo = LocalContext.current.repo
     val profile = state.settings.profile
-    val now = liveNow()
+    val now = liveNow(state.runtime.hasDeadlines)
     val today = now.local.toLocalDate()
     val day = state.day(today)
     val goal = profile.dailyGoalMinutes
@@ -101,21 +112,22 @@ fun FocusDashboard(state: FocusState, audit: PermissionAudit, go: (Route) -> Uni
                 }
                 Text("${state.streak(today)} day streak",style = type.titleMedium)
                 if (audit.guard) Note("Screen time · ${duration(day.screenMs)}")
-                else TextButton({ go(Route.HEALTH) }) { Text("Set up screen time") }
+                if (!audit.rulesReady || state.protectingAccess(now) && !audit.admin)
+                    TextButton({ go(Route.HEALTH) }) { Text("Review access in Settings") }
             }
         }
         item("quick") {
             if (session != null) {
-                LiveSession(session,audit.admin)
+                LiveSession(session,audit)
                 TextButton({ go(Route.TIMER) }) { Text("Back to Study Mode") }
             }
             else Panel("Deep work") {
                 var minutes by rememberSaveable(state.settings.work) { mutableIntStateOf(state.settings.work) }
                 MinutePresets(minutes) { minutes = it }
                 Note(if (state.settings.lockWork) "Locked until complete" else "You can end early")
-                if (state.settings.lockWork && audit.admin) StatusLabel("Uninstall protection on",true)
-                StartWork("Focus for $minutes min",state.settings.lockWork,audit.admin) {
-                    repo.update { s,t -> if (s.runtime.session != null) s else
+                if (state.settings.lockWork && audit.admin) StatusLabel("Device admin active",true)
+                StartWork("Focus for $minutes min",state.settings,audit,minutes) {
+                    repo.beginProtected { s,t -> if (s.runtime.session != null) s else
                         s.copy(settings = s.settings.copy(work = minutes)).start(t,"") }
                 }
                 TextButton({ go(Route.TIMER) }) { Text("Customize session") }

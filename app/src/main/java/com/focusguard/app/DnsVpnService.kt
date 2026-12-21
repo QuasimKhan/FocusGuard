@@ -1,7 +1,11 @@
 package com.focusguard.app
 
 import kotlinx.coroutines.*
+import android.content.Context
 import android.content.Intent
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -27,6 +31,14 @@ import java.util.concurrent.atomic.AtomicInteger
 class DnsVpnService : VpnService() {
 
     companion object {
+        @Volatile private var instance: DnsVpnService? = null
+
+        // Android can keep a stopped VpnService bound. Release the TUN and notification explicitly.
+        internal fun disconnect(context: Context) {
+            val service = instance ?: return
+            if (service.applicationContext === context.applicationContext) service.stopVpn()
+        }
+
         const val ACTION_STOP = "com.focusguard.app.STOP_VPN"
         const val ACTION_MASTER_PAUSE = "com.focusguard.app.MASTER_PAUSE_VPN"
         @Volatile var starting = false
@@ -117,16 +129,21 @@ class DnsVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var startup: Job? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP || intent?.action == ACTION_MASTER_PAUSE) {
             stopVpn()
             return START_NOT_STICKY
         }
-        if (running || startup?.isActive == true) return START_STICKY
-        if (repo.state.value?.settings?.master == false) {
+        if (repo.state.value?.let { !it.settings.master || !it.settings.web || !it.runtime.ready } == true) {
             stopVpn()
             return START_NOT_STICKY
         }
+        if (running || startup?.isActive == true) return START_STICKY
         starting = true
         try {
             startForeground(NOTIF_ID, FocusNotifier.service(this,true,false))
@@ -142,7 +159,7 @@ class DnsVpnService : VpnService() {
                     state.settings.master, state.settings.web, prepare(this@DnsVpnService) == null))
                 check(DomainBlocklist.ensureLoaded(this@DnsVpnService) > 0)
                 ensureActive()
-                startVpn()
+                startVpn(coroutineContext.job)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 stopVpn()
@@ -151,9 +168,14 @@ class DnsVpnService : VpnService() {
         return START_STICKY
     }
 
-    private fun startVpn() {
+    private fun startVpn(job: Job) {
         synchronized(lifecycleLock) {
-            if (running || !starting) return
+            if (running || !starting || !job.isActive) return
+            val current = repo.state.value
+            if (current == null || !current.runtime.ready || !current.settings.master || !current.settings.web) {
+                stopVpn()
+                return
+            }
             registerUnderlyingNetworkCallback()
 
             val builder = Builder()
@@ -181,7 +203,7 @@ class DnsVpnService : VpnService() {
                 .addRoute("2620:fe::fe", 128)
                 .addRoute("2620:fe::9", 128)
                 .setMtu(1280)
-                .setBlocking(true)
+                .setBlocking(false)
 
             runCatching { builder.addDisallowedApplication(packageName) }
 
@@ -291,8 +313,16 @@ class DnsVpnService : VpnService() {
         val output = FileOutputStream(pfd.fileDescriptor)
         val buffer = ByteArray(DNS_BUFFER_BYTES)
 
-        while (running) {
+        // A blocking read can retain a closed tunnel indefinitely on an idle network.
+        val poll = arrayOf(StructPollfd().apply {
+            fd = pfd.fileDescriptor
+            events = OsConstants.POLLIN.toShort()
+        })
+        while (running && !Thread.currentThread().isInterrupted) {
             val length = try {
+                if (Os.poll(poll, 1000) == 0) continue
+                if (!running || Thread.currentThread().isInterrupted ||
+                    poll[0].revents.toInt() and OsConstants.POLLIN == 0) break
                 input.read(buffer)
             } catch (_: Exception) {
                 break
@@ -618,6 +648,7 @@ class DnsVpnService : VpnService() {
         synchronized(lifecycleLock) {
             starting = false
             startup?.cancel()
+            startup = null
             running = false
             isTunnelActive = false
             unregisterUnderlyingNetworkCallback()
@@ -639,6 +670,7 @@ class DnsVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         scope.cancel()
         stopVpn()
         super.onDestroy()

@@ -70,6 +70,56 @@ class GuardLifecycleTest {
         assertFalse(DomainBlocklist.isBlocked(app,"test.example.org"))
     }
 
+    @Test fun packagedDomainIndexHasExactlyTheSourceCoverage() {
+        val index = app.assets.open("domains.idx").use(DomainIndex::read)
+        val source = java.io.File("src/main/assets/blocked_domains.txt").useLines { lines ->
+            lines.map { it.trim().lowercase() }.filter { it.isNotBlank() && !it.startsWith('#') }
+                .map { it.removePrefix("www.").trimEnd('.') }.toSet()
+        }
+        assertTrue(source.containsAll(index))
+        for (host in source) {
+            var suffix = host
+            while (suffix !in index && '.' in suffix.substringAfter('.', "")) {
+                suffix = suffix.substringAfter('.')
+            }
+            assertTrue("Rule missing for $host", suffix in index)
+        }
+        assertFalse("example.invalid" in index)
+        assertFalse("00000.uno.invalid" in index)
+        assertFalse("例子.invalid" in index)
+    }
+
+    @Test fun damagedIndexIsRejectedBeforeUse() {
+        val bytes = app.assets.open("domains.idx").use { it.readBytes() }
+        assertTrue(runCatching { DomainIndex.read(bytes.inputStream(0, bytes.size - 1)) }.isFailure)
+        bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+        assertTrue(runCatching { DomainIndex.read(bytes.inputStream()) }.isFailure)
+    }
+
+    @Test fun bundledDomainsDoNotRequireVpn() = runBlocking {
+        repo.initialize().join()
+        assertTrue(DomainBlocklist.ensureLoaded(app) > 0)
+        val listed = "sub.00000.uno"
+        repo.settings { it.copy(browserAdult=true,web=false,domains=setOf("example.org")) }.join()
+        assertTrue(DomainBlocklist.isBlocked(app,listed,browser=true))
+        assertTrue(DomainBlocklist.isBlocked(app,"https://www.1-1ads.com/path",browser=true))
+        assertFalse(DomainBlocklist.isBlocked(app,listed))
+        repo.settings { it.copy(browserAdult=false,web=true) }.join()
+        assertFalse(DomainBlocklist.isBlocked(app,listed,browser=true))
+        assertTrue(DomainBlocklist.isBlocked(app,listed))
+        assertTrue(DomainBlocklist.isBlocked(app,"example.org",browser=true))
+    }
+
+    @Test fun deniedAccessDoesNotCommitProtectedOperations() = runBlocking {
+        repo.initialize().join()
+        repo.finishSetup().join()
+        assertFalse(repo.state.value!!.runtime.ready)
+        repo.beginProtected { state,t -> state.start(t,"Focus") }.join()
+        assertNull(repo.state.value!!.runtime.session)
+        repo.settings { it.copy(windows=listOf(allDay)) }.join()
+        assertTrue(repo.state.value!!.settings.windows.isEmpty())
+    }
+
     @Test fun permissionLossIsIndependentOfBanking() {
         val state = enabled.pauseBanking(noon)
         assertNotNull(state.runtime.banking)

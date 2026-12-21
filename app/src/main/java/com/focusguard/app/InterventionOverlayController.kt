@@ -91,8 +91,10 @@ class InterventionOverlayController {
         reason = null
     }
 
+    // Window bounds are measured from physical left, including on RTL devices.
+    @android.annotation.SuppressLint("RtlHardcoded")
     fun show(service: Context, pkg: String, decision: LockDecision, bounds: Rect?, site: String?, visit: Long) {
-        if (ProtectedApps.contains(pkg) || decision.action == LockAction.ALLOW) return remove()
+        if (bounds?.isEmpty == true || ProtectedApps.contains(pkg) || decision.action == LockAction.ALLOW) return remove()
         val token = "$pkg/$visit/${decision.action}/${site.orEmpty()}"
         if (view?.isAttachedToWindow == true && host === service && encounter == token &&
             frame == bounds && reason == decision) return
@@ -115,7 +117,8 @@ class InterventionOverlayController {
             if (access) LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else LayoutParams.TYPE_APPLICATION_OVERLAY,
             LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT).apply {
-                gravity = Gravity.TOP or Gravity.START
+                gravity = Gravity.TOP or Gravity.LEFT
+                if (bounds != null) flags = flags or LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 x = bounds?.left ?: 0
                 y = bounds?.top ?: 0
                 title = "FocusGuard"

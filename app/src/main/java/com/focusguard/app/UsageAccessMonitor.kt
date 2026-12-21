@@ -34,8 +34,7 @@ object UsageAccessMonitor {
     fun hasOverlayPermission(context: Context): Boolean =
         runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
 
-    fun query(context: Context, start: Long, end: Long): List<UsageSignal>? {
-        if (!hasUsageAccess(context)) return null
+    internal fun queryAfterAccessCheck(context: Context, start: Long, end: Long): List<UsageSignal>? {
         val manager = context.getSystemService(UsageStatsManager::class.java)
         val events = runCatching { manager.queryEvents(start,end) }.getOrNull() ?: return null
         val event = UsageEvents.Event()

@@ -10,13 +10,44 @@ import kotlinx.coroutines.channels.Channel
 import java.util.UUID
 import kotlin.math.abs
 
+// Accessibility frames use physical screen coordinates. App metrics can exclude the system bars.
+@Suppress("DEPRECATION")
+internal fun Context.screenBounds(): android.graphics.Rect? = runCatching {
+    val manager = getSystemService(android.view.WindowManager::class.java)
+    // Service configurations can report empty maximum metrics. In that case use the
+    // physical display only to validate a window frame, never as the frame itself.
+    val metrics = if (Build.VERSION.SDK_INT >= 30) manager.maximumWindowMetrics.bounds else null
+    metrics?.takeUnless { it.isEmpty } ?: android.graphics.Point().also(manager.defaultDisplay::getRealSize)
+        .let { android.graphics.Rect(0,0,it.x,it.y) }.takeUnless { it.isEmpty }
+}.getOrNull()
+
+/** A competing window rules out a display-sized intervention, including a stale frame. */
+internal fun safePane(bounds: android.graphics.Rect?, width: Int, height: Int, multiple: Boolean): Boolean {
+    if (bounds == null || bounds.isEmpty || bounds.left < 0 || bounds.top < 0 ||
+        bounds.right > width || bounds.bottom > height) return false
+    return !multiple || bounds.width() < width * 0.9 || bounds.height() < height * 0.9
+}
+
 class HybridGuardService : Service() {
+    @Volatile private var displayVersion = 0L
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        displayVersion++
+        intervention.remove()
+        wake()
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val signal = Channel<Unit>(Channel.CONFLATED)
     private var tracking: Job? = null
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) intervention.remove()
+            if (intent.action == Intent.ACTION_SCREEN_OFF) {
+                displayVersion++
+                GuardRuntime.foreground = null
+                intervention.remove()
+            }
             wake()
         }
     }
@@ -60,7 +91,6 @@ class HybridGuardService : Service() {
         var lastVisit = -1L
         var lastPkg: String? = null
         var switchedAt = 0L
-        var missingSince = 0L
         var notice: String? = null
         var lastWrite = 0L
         var refreshRolesAt = 0L
@@ -77,14 +107,15 @@ class HybridGuardService : Service() {
                 signal.receive()
                 continue
             }
+            val display = displayVersion
             val now = repo.now()
             val before = last
             val reset = before == null || abs(now.wall - before.wall - (now.elapsed - before.elapsed)) > 2000
             if (reset) tracker = ForegroundTracker(Build.VERSION.SDK_INT >= 29)
             val start = if (reset) now.wall - 3600000 else before!!.wall - 1500
-            val events = UsageAccessMonitor.query(this,start,now.wall)
+            val events = UsageAccessMonitor.queryAfterAccessCheck(this,start,now.wall)
             if (now.elapsed >= refreshRolesAt) {
-                ProtectedApps.refresh(this)
+                repo.refreshEligibility()
                 refreshRolesAt = now.elapsed + 60000L
             }
             if (events != null) pending += tracker.accept(events,now.wall)
@@ -95,10 +126,8 @@ class HybridGuardService : Service() {
             val pkg = active?.pkg
             GuardRuntime.foreground = pkg
             if (pkg == null) {
-                if (missingSince == 0L) missingSince = now.elapsed
-                if (now.elapsed - missingSince > 1500L) withContext(Dispatchers.Main) { intervention.remove() }
+                withContext(Dispatchers.Main) { intervention.remove() }
             } else {
-                missingSince = 0L
                 val changed = tracker.epoch != lastVisit || lastPkg != pkg || reset
                 if (changed) {
                     switchedAt = now.elapsed
@@ -106,30 +135,38 @@ class HybridGuardService : Service() {
                 }
                 val policy = GuardRuntime.decision(pkg,state,now)
                 val protected = ProtectedApps.contains(pkg)
-                val watch = SettingsTamperGuard.matches(active,state,now.elapsed < GuardRuntime.repairUntil)
+                val watch = state.modes(now).strict && SettingsTamperGuard.matches(active,state,now.elapsed < GuardRuntime.repairUntil)
                 if (!watch) notice = null
                 val visit = instance xor tracker.epoch
                 withContext(Dispatchers.Main.immediate) {
                     val overlay = intervention
                     val scoped = GuardRuntime.accessibility
+                    if (displayVersion != display || !power.isInteractive || keyguard.isKeyguardLocked ||
+                        GuardRuntime.hybrid !== this@HybridGuardService) {
+                        overlay.remove()
+                        return@withContext
+                    }
+                    if (!tracker.multiple) GuardRuntime.problem.compareAndSet(GuardRuntime.PANE_WARNING,null)
                     if (overlay.target != pkg) overlay.remove()
                     if (protected) {
                         overlay.remove()
                         if (watch && notice != active.activity) {
                             notice = active.activity
-                            GuardRuntime.problem.value = "Strict Lock is active. Open Settings in FocusGuard to begin unlocking."
                             FocusNotifier.reminder(this@HybridGuardService,"Strict Lock is active. You can start the wait timer in Settings.")
                         }
                     } else if (policy.action != LockAction.ALLOW) {
-                        val bounds = if (tracker.multiple) scoped?.verifiedBounds(pkg) else null
-                        if (tracker.multiple && bounds == null) {
+                        val bounds = scoped?.verifiedBounds(pkg)
+                        val displayBounds = if (bounds != null) screenBounds() else null
+                        if ((tracker.multiple || scoped != null) &&
+                            (displayBounds == null || !safePane(bounds,displayBounds.width(),displayBounds.height(),tracker.multiple))) {
                             overlay.remove()
-                            GuardRuntime.problem.value = "Can’t confirm the focused pane. Return to full screen for app protection."
+                            GuardRuntime.problem.compareAndSet(null,GuardRuntime.PANE_WARNING)
                         } else {
+                            GuardRuntime.problem.compareAndSet(GuardRuntime.PANE_WARNING,null)
                             GuardRuntime.show(this@HybridGuardService,pkg,policy,bounds,visit = visit)
                         }
                     } else {
-                        if (overlay.domain == null) overlay.remove()
+                        if (overlay.domain == null || scoped?.verifiedBounds(pkg) == null) overlay.remove()
                         scoped?.inspect(pkg)
                     }
                 }
@@ -143,7 +180,7 @@ class HybridGuardService : Service() {
                 repo.transact { current,_ ->
                     pending.fold(current) { result, interval ->
                         val at = java.time.Instant.ofEpochMilli(interval.start).atZone(now.zone)
-                        val distracting = interval.pkg in current.settings.modes || current.settings.windows.any {
+                        val distracting = interval.pkg in current.settings.modes || current.eligibleWindows().any {
                             it.enabled && interval.pkg in it.packages &&
                                 ScheduleSlotEvaluator.isSlotActiveAt(it,at.toLocalDate(),at.hour * 60 + at.minute)
                         }
@@ -154,8 +191,14 @@ class HybridGuardService : Service() {
                 pending.clear()
             }
             lastPkg = pkg
-            last = now
-            val delay = if (pkg == null || now.elapsed - switchedAt < 3000 || tracker.multiple) 250L else 750L
+            // A failed query invalidates the baseline. Rebuild it on the next successful read.
+            last = if (events == null) null else now
+            val delay = when {
+                events == null -> 1500L
+                pkg == null -> 500L
+                now.elapsed - switchedAt < 3000 || tracker.multiple -> 250L
+                else -> 750L
+            }
             withTimeoutOrNull(delay) { signal.receive() }
         }
     }
@@ -167,7 +210,7 @@ class HybridGuardService : Service() {
             GuardRuntime.hybrid = null
             GuardRuntime.guard.value = false
             GuardRuntime.foreground = null
-            if (intervention.domain == null) intervention.remove()
+            intervention.remove()
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

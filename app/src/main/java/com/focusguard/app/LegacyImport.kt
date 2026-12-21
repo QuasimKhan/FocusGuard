@@ -48,6 +48,7 @@ object LegacyImport {
         val config = SettingsData(
             profile = person, master = core.getBoolean("master_active", true),
             feeds = core.getBoolean("block_shorts", true), web = core.getBoolean("vpn_enabled", false),
+            browserAdult = !core.contains("onboarding_completed") || core.getBoolean("vpn_enabled", false),
             modes = modes, domains = packages("blocked_domains"), windows = slots,
             subjects = planner.getString("study_subjects_json", null)?.let { JSONArray(it).strings() } ?: SettingsData().subjects,
             subject = planner.getString("selected_subject", "General Study")!!,

@@ -14,7 +14,7 @@ import javax.crypto.spec.SecretKeySpec
 @Serializable
 data class Snapshot(val version: Int, val settings: SettingsData, val days: Map<String, Day>, val savedAt: Long) {
     fun validate(): Snapshot {
-        require(version == 2 && savedAt > 0)
+        require(version == 3 && savedAt > 0)
         fun validName(name: String) = name.isNotBlank() && name.length <= 255 && name.none(Char::isWhitespace)
         with(settings) {
             require(work in 1..180 && rest in 0..45 && cooldown in 1..10080)
@@ -55,12 +55,13 @@ data class Snapshot(val version: Int, val settings: SettingsData, val days: Map<
     companion object {
         const val MAX_PAYLOAD = 20 * 1024 * 1024
         val json = Json { encodeDefaults = true }
-        fun from(state: FocusState) = Snapshot(2,state.settings,state.days,System.currentTimeMillis())
+        fun from(state: FocusState) = Snapshot(3,state.settings,state.days,System.currentTimeMillis())
 
         fun decode(raw: ByteArray): Snapshot {
             require(raw.size in 1..MAX_PAYLOAD)
             val root = json.parseToJsonElement(raw.decodeToString(throwOnInvalidSequence = true)).jsonObject
-            val obj = when (root.getValue("version").jsonPrimitive.int) {
+            val version = root.getValue("version").jsonPrimitive.int
+            val prior = when (version) {
                 1 -> {
                     // The first portable format used 'history' and had no greeting or check-ins.
                     val settings = root.getValue("settings").jsonObject
@@ -71,8 +72,15 @@ data class Snapshot(val version: Int, val settings: SettingsData, val days: Map<
                             "checkIn" to JsonPrimitive(false),
                             "profile" to JsonObject(person + ("greeting" to JsonPrimitive("")))))))
                 }
-                2 -> root
+                2, 3 -> root
                 else -> error("Unsupported backup version")
+            }
+            val obj = if (version == 3) prior else {
+                val settings = prior.getValue("settings").jsonObject
+                // Older installations inspected adult addresses only if the DNS shield was enabled.
+                require("browserAdult" !in settings)
+                JsonObject(prior + mapOf("version" to JsonPrimitive(3),
+                    "settings" to JsonObject(settings + ("browserAdult" to settings.getValue("web")))))
             }
             val snapshot = json.decodeFromJsonElement<Snapshot>(obj).validate()
             // Missing fields, even those with defaults, must never erase an existing section.

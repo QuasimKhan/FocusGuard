@@ -88,4 +88,37 @@ class RecoveryAndRolesTest {
         BootReceiver().onReceive(app,Intent(Intent.ACTION_LOCKED_BOOT_COMPLETED))
         assertNull(repo.state.value)
     }
+
+    @Test fun olderRequestAdoptsCurrentScopeOnce() {
+        val settings = SettingsData(windows=listOf(allDay))
+        val prior = enabled.copy(settings=settings, runtime=RuntimeData(ready=true, recovering=noon.after(15)))
+        val loaded = prior.reconcile(noon.later(8))
+        assertEquals(420000L,loaded.runtime.recovering!!.duration)
+        assertEquals(settings.windows,loaded.runtime.recoveryReview!!.windows)
+        val marker = prior.copy(runtime=prior.runtime.copy(strict=true,recovering=noon.after(0)))
+            .reconcile(noon.later(16))
+        assertTrue(marker.runtime.recoveryReview!!.waited)
+        assertFalse(marker.requestUnlock(noon.later(16)).active(noon.later(76)))
+    }
+
+    @Test fun failedDatabaseReadPreservesDataUntilNonDestructiveRetry() = runBlocking {
+        val db = androidx.room.Room.databaseBuilder(app,FocusDatabase::class.java,"focus.db")
+            .allowMainThreadQueries().build()
+        try {
+            val bad = Record("settings","truncated")
+            db.records().write(listOf(bad))
+            repo.initialize().join()
+            assertNull(repo.state.value)
+            assertNotNull(repo.error.value)
+            var requests = 0
+            assertFalse(repo.clearStorageAfterConfirmation(StorageAccess.AVAILABLE,null,{false}) { requests++; true })
+            assertEquals(0,requests)
+            assertEquals(listOf(bad),db.records().read())
+            // Model a successful read after storage becomes available again.
+            db.records().write(listOf(Record("revision","4"),Record("runtime","{}"),Record("settings","{}")))
+            repo.initialize().join()
+            assertNotNull(repo.state.value)
+            assertNull(repo.error.value)
+        } finally { db.close() }
+    }
 }

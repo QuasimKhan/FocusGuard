@@ -59,4 +59,40 @@ class ScheduleSlotEvaluatorTest {
         assertFalse(inactiveOnWeekend.active)
         assertEquals(Instant.parse("2026-11-24T02:00:00Z"), active.endsAt)
     }
+
+    @Test fun effectiveMembershipChangesWithoutChangingSavedRules() {
+        val state = enabled.copy(settings=SettingsData(windows=listOf(allDay)))
+        val installed = ScheduleEligibility(setOf("example"))
+        val lost = installed.refreshed(null, emptySet())
+        val absent = installed.refreshed(emptySet(), emptySet())
+        val exempt = installed.refreshed(setOf("example"), setOf("example"))
+        assertTrue(lost.uncertain)
+        assertTrue(state.copy(eligibility=lost).active(noon))
+        for (inventory in listOf(absent,exempt)) {
+            val idle = state.copy(eligibility=inventory)
+            assertFalse(idle.active(noon))
+            assertTrue(idle.eligibleWindows().isEmpty())
+            assertEquals(idle,idle.recover(noon))
+            assertTrue(idle.copy(eligibility=installed).active(noon))
+            assertEquals(listOf(allDay), idle.settings.windows)
+        }
+        assertTrue(installed.effective(listOf(allDay.copy(enabled=false),allDay.copy(daysOfWeekMask=0),
+            allDay.copy(packages=emptySet()))).isEmpty())
+    }
+
+    @Test fun touchingWindowsAndDstBoundariesUseLocalMinutes() {
+        val zone = ZoneId.of("America/New_York")
+        val slots = listOf(allDay.copy(startMinute=90,endMinute=150),
+            allDay.copy(id="b",startMinute=150,endMinute=180))
+        val state = enabled.copy(settings=SettingsData(windows=slots))
+        fun at(time: String) = noon.copy(wall=Instant.parse(time).toEpochMilli(),zone=zone)
+        assertTrue(state.active(at("2026-01-10T07:30:00Z")))
+        assertTrue(state.active(at("2026-03-08T06:59:00Z")))
+        assertFalse(state.active(at("2026-03-08T07:00:00Z")))
+        assertTrue(state.active(at("2026-11-01T05:30:00Z")))
+        assertFalse(state.active(at("2026-11-01T06:00:00Z")))
+        assertTrue(state.active(at("2026-11-01T06:30:00Z")))
+        assertFalse(state.active(at("2026-11-01T06:30:00Z").copy(zone=ZoneId.of("UTC"))))
+    }
+
 }

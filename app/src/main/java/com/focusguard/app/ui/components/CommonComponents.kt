@@ -12,6 +12,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.KeyboardOptions
@@ -107,9 +108,11 @@ fun Option(label: String, selected: Boolean, enabled: Boolean = true, select: ()
 
 @Composable
 fun Toggle(label: String, value: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),verticalAlignment = Alignment.CenterVertically) {
-        Text(label,Modifier.weight(1f).padding(end = Space.small))
-        Switch(value,change,enabled = enabled,modifier = Modifier.semantics { contentDescription = label })
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .toggleable(value,enabled,Role.Switch,change).heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text(label,Modifier.weight(1f).padding(end = Space.small),color = if (enabled) colors.onSurface else colors.onSurfaceVariant)
+        Switch(value,null,enabled = enabled)
     }
 }
 
@@ -151,6 +154,7 @@ fun Ring(value: Float, description: String, breathing: Boolean = false, animate:
 fun duration(ms: Long): String {
     val seconds = ms.coerceAtLeast(0) / 1000
     return when {
+        ms in 1..999 -> "<1s"
         seconds < 60 -> "${seconds}s"
         seconds < 3600 -> "${seconds/60}m ${seconds%60}s"
         else -> "${seconds/3600}h ${(seconds/60)%60}m"
@@ -166,12 +170,48 @@ fun MinutePresets(minutes: Int, set: (Int) -> Unit) {
     Choices { listOf(25,50,90).forEach { Option("$it min",it == minutes) { set(it) } } }
 }
 
+internal fun FocusState.activeLockLabels(now: Now): List<String> = buildList {
+    val reasons = modes(now)
+    if (reasons.strict) {
+        add(reasons.unlockMs?.let { "Strict Lock · ${timerText(it)} left" } ?: "Strict Lock is on")
+    }
+    reasons.work?.let { session ->
+        val name = if (session.locked) "Time left in locked focus" else "Time left in focus"
+        add("$name · ${timerText(session.timer.remaining(now))}")
+    }
+    if (reasons.windows.isNotEmpty()) add("Scheduled study hours · ${reasons.windows.joinToString { it.label }}")
+    reasons.recoveryMs?.takeIf { it > 0 || reasons.fixed }?.let {
+        add(if (it > 0) "Recovering study hours · ${timerText(it)} left" else "Recovery is waiting for other locks")
+    }
+}
+
+/** Used only on FocusGuard-owned screens, including Android's delegated storage activity. */
+@Composable
+fun ActiveLockSummary(state: FocusState, now: Now) {
+    Surface(Modifier.fillMaxWidth(), shape = Space.shape, color = colors.primaryContainer) {
+        Column(Modifier.padding(Space.gap), verticalArrangement = Arrangement.spacedBy(Space.small)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                BrandMark(40.dp)
+                Text("FocusGuard controls locked", style = type.titleMedium)
+            }
+            state.activeLockLabels(now).forEach { label ->
+                Text(label, style = type.bodyMedium)
+            }
+            Text("FocusGuard withholds App info shortcuts, admin removal and data reset here. Android Settings can still open App info.",style = type.bodyMedium)
+        }
+    }
+}
+
 @Composable
 fun rememberAdminRequest(): () -> Unit {
     val context = LocalContext.current
     // Android refuses ADD_DEVICE_ADMIN launched in a new task, including from a wrapped sheet context.
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (!UninstallProtection.active(context)) context.repo.error.value = "Uninstall protection is off."
+        when (UninstallProtection.status(context)) {
+            null -> context.repo.error.value = "Couldn’t verify device admin. Review access again."
+            false -> context.repo.error.value = "Device admin is off."
+            true -> Unit
+        }
     }
     return {
         runCatching { launcher.launch(SystemGuardIntents.deviceAdminIntent(context)) }
@@ -180,32 +220,65 @@ fun rememberAdminRequest(): () -> Unit {
 }
 
 @Composable
-fun ProtectionOffer(active: Boolean) {
-    val requestAdmin = rememberAdminRequest()
-    if (active) StatusLabel("Uninstall protection on",true)
-    else {
-        Note(UninstallProtection.explanation)
-        Button(requestAdmin,Modifier.fillMaxWidth()) { Text("Enable uninstall protection") }
+fun ConfirmAction(
+    title: String, body: String, action: String, dismiss: () -> Unit,
+    destructive: Boolean = false, confirm: () -> Unit
+) {
+    var submitted by remember { mutableStateOf(false) }
+    Sheet(title,dismiss) {
+        Text(body,style = type.bodyLarge)
+        Button({
+            if (submitted) return@Button
+            submitted = true
+            dismiss()
+            confirm()
+        },Modifier.fillMaxWidth(),colors = if (destructive)
+            ButtonDefaults.buttonColors(containerColor = colors.error,contentColor = colors.onError)
+            else ButtonDefaults.buttonColors()) { Text(action,textAlign = TextAlign.Center) }
+        TextButton(dismiss,Modifier.fillMaxWidth()) { Text("Cancel") }
     }
 }
 
 @Composable
-fun StartWork(label: String, locked: Boolean, admin: Boolean, enabled: Boolean = true, start: () -> Unit) {
+fun ProtectionRequirements(config: SettingsData, audit: PermissionAudit) {
     val context = LocalContext.current
-    var review by rememberSaveable { mutableStateOf(false) }
+    val requestAdmin = rememberAdminRequest()
+    val missing = audit.missingForLock(config)
+    if (missing == null) {
+        StatusLabel("App rules and device admin ready",true)
+        Note("This locks controls inside FocusGuard. Android Settings can still open App info, even with all permissions granted.")
+        return
+    }
+    StatusLabel("Required for this mode",false)
+    if (!audit.admin) Note(UninstallProtection.explanation)
     Button({
-        if (locked && !UninstallProtection.active(context)) review = true else start()
-    },Modifier.fillMaxWidth(),enabled = enabled) { Text(label) }
-    if (review) Sheet("Locked focus",{ review = false }) {
-        Text("Your timer and app rules will stay locked until the session ends.")
-        ProtectionOffer(admin)
-        OutlinedButton({
+        when {
+            !config.master -> context.repo.settings { it.copy(master = true) }
+            !audit.usage -> SystemGuardIntents.openUsageAccessSettings(context)
+            !audit.display && !audit.connected -> SystemGuardIntents.openOverlayPermissionSettings(context)
+            !audit.guard -> GuardRuntime.refresh(context)
+            !audit.adminKnown -> context.repo.error.value = "Waiting for Android to verify device admin."
+            else -> requestAdmin()
+        }
+    },Modifier.fillMaxWidth()) { Text(missing,textAlign = TextAlign.Center) }
+}
+
+@Composable
+fun StartWork(label: String, config: SettingsData, audit: PermissionAudit, minutes: Int,
+              enabled: Boolean = true, start: () -> Unit) {
+    var review by rememberSaveable { mutableStateOf(false) }
+    Button({ review = true },Modifier.fillMaxWidth(),enabled = enabled) { Text(label) }
+    if (review) Sheet(if (config.lockWork) "Locked focus" else "Start a session?",{ review = false }) {
+        Text(if (config.lockWork) "Your timer and current rules stay locked for $minutes minutes. You can’t end this session early."
+            else "Focus for $minutes minutes. You can end early without earning focus minutes.")
+        ProtectionRequirements(config,audit)
+        Button({
             review = false
             start()
-        },Modifier.fillMaxWidth(),enabled = enabled) {
-            Text(if (admin) label else "Start without uninstall protection",textAlign = TextAlign.Center)
+        },Modifier.fillMaxWidth(),enabled = enabled && config.master && audit.lockReady) {
+            Text("Start $minutes min session",textAlign = TextAlign.Center)
         }
-        TextButton({ review = false }) { Text("Cancel") }
+        TextButton({ review = false },Modifier.fillMaxWidth()) { Text("Cancel") }
     }
 }
 

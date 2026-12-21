@@ -58,4 +58,13 @@ class FocusPrefsScheduleMigrationTest {
         assertEquals(600000L,state.runtime.session?.timer?.remaining(noon))
         assertTrue("a.org" in state.settings.domains)
     }
+
+    @Test fun migratedStrictLockCanRequestUnlockBeforeSetup() {
+        store("prefs").edit().putInt("lock_state",1).putBoolean("onboarding_completed",false).commit()
+        val state = read()
+        assertFalse(state.runtime.ready)
+        assertTrue(state.modes(noon).strict)
+        assertFalse(state.requestUnlock(noon).modes(noon.later(60)).strict)
+    }
+
 }

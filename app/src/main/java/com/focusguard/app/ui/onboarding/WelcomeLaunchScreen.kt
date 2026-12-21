@@ -49,6 +49,7 @@ fun Setup(state: FocusState, audit: PermissionAudit) {
                     Text("Step $index of 2", color = colors.primary,style = type.labelLarge)
                 }
             }
+            if (index < 2) RecoveryActions(state,liveNow(state.runtime.hasDeadlines))
             when (index) {
                 0 -> {
                     val reveal = remember { Animatable(0f) }
@@ -75,10 +76,9 @@ fun Setup(state: FocusState, audit: PermissionAudit) {
                 }
                 else -> {
                     Text("Set up protection",style = type.headlineLarge)
-                    Note("Start with app rules. You can finish setup later in Settings.")
+                    Note("Allow Usage Access and a way to show app rules. Other access depends on the features you use.")
                     PermissionSetupScreen(state,audit)
-                    Button({ repo.update { s,_ -> s.copy(runtime = s.runtime.copy(ready = true)) } },
-                        Modifier.fillMaxWidth()) { Text("Open dashboard") }
+                    Button({ repo.finishSetup() }, Modifier.fillMaxWidth(),enabled = audit.appAccess) { Text("Open dashboard") }
                 }
             }
         }

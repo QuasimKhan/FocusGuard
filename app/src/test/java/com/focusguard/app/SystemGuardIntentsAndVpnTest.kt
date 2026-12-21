@@ -47,7 +47,9 @@ class SystemGuardIntentsAndVpnTest {
     @Test
     fun safeStartActivityDoesNotThrowWhenNoActivityResolves() {
         val unresolvable = Intent("com.focusguard.app.NON_EXISTENT_ACTION")
-        assertFalse(SystemGuardIntents.safeStartActivity(context, unresolvable, fallbackIntent = null))
+        assertEquals(SystemGuardIntents.Outcome.UNAVAILABLE,SystemGuardIntents.dispatch(context,listOf(unresolvable)) {
+            throw android.content.ActivityNotFoundException()
+        }.outcome)
     }
 
     @Test
@@ -135,6 +137,7 @@ class SystemGuardIntentsAndVpnTest {
     }
 
     @Test fun unavailableBatteryRequestFallsBackToAppDetails() {
+        setPolicy()
         val attempts = mutableListOf<Intent>()
         val panel = SystemGuardIntents.chooseBatteryPanel(context,false) {
             attempts += it
@@ -144,6 +147,32 @@ class SystemGuardIntentsAndVpnTest {
         val intent = attempts.last()
         assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,intent.action)
         assertEquals("package:${context.packageName}",intent.dataString)
+    }
+
+    @Test fun lockedAppInfoAndFallbackDoNotOpen() {
+        setPolicy(strict=true)
+        val info = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            android.net.Uri.parse("package:${context.packageName}"))
+        assertFalse(SystemGuardIntents.safeStartActivity(context,info))
+        assertEquals(SystemGuardIntents.Outcome.WITHHELD,SystemGuardIntents.dispatch(context,listOf(Intent("no.such.panel"),info)) {
+            assertFalse(it.action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            false
+        }.outcome)
+    }
+
+    @Test fun staleResetSheetCannotEraseAnActiveLock() = kotlinx.coroutines.runBlocking {
+        setPolicy(strict=true)
+        assertFalse(context.repo.clearStorageAfterConfirmation(StorageAccess.AVAILABLE,context.repo.review()))
+        assertFalse(context.repo.clearStorageAfterConfirmation(StorageAccess.PROTECTED,context.repo.review()))
+        assertTrue(context.repo.state.value!!.runtime.strict)
+    }
+
+    @Test fun staleResetSheetCannotEraseAfterAdminActivation() = kotlinx.coroutines.runBlocking {
+        setPolicy()
+        val manager = context.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+        shadowOf(manager).setActiveAdmin(android.content.ComponentName(context,FocusDeviceAdminReceiver::class.java))
+        assertFalse(context.repo.clearStorageAfterConfirmation(StorageAccess.AVAILABLE,context.repo.review()))
+        assertTrue(UninstallProtection.active(context))
     }
 
     @Test fun adminRequiresExplicitActivationAndCannotBeRemovedInAppDuringLocks() = kotlinx.coroutines.runBlocking {
@@ -163,5 +192,60 @@ class SystemGuardIntentsAndVpnTest {
         context.repo.transact { s,_ -> s.copy(runtime = RuntimeData()) }
         UninstallProtection.remove(context).join()
         assertFalse(UninstallProtection.active(context))
+    }
+    @Test fun everyAttemptUsesLiveTimeAndRealLaunchResult() {
+        val info = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.fromParts("package",context.packageName,null))
+        val work = enabled.copy(settings = SettingsData(lockWork=false)).start(noon,"")
+        val schedule = enabled.copy(settings = SettingsData(windows=listOf(allDay.copy(startMinute=721,endMinute=760))))
+        val sent = mutableListOf<Intent>()
+        for (mode in listOf(null, strict, strict.requestUnlock(noon), work, enabled.start(noon,""), schedule)) {
+            val result = SystemGuardIntents.dispatch(context,listOf(info,Intent(Settings.ACTION_SETTINGS)),
+                { mode?.protectingAccess(noon.later(1)) }) { sent += it; true }
+            assertEquals(if (mode == null) SystemGuardIntents.Outcome.LOADING else SystemGuardIntents.Outcome.WITHHELD,result.outcome)
+        }
+        assertTrue(sent.isEmpty())
+        var clock = noon
+        val repair = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,info.data)
+        val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        SystemGuardIntents.dispatch(context,listOf(repair,info,list),{ schedule.protectingAccess(clock) }) {
+            sent += it
+            clock = noon.later(1)
+            if (it.action == repair.action) throw SecurityException()
+            true
+        }
+        assertEquals(listOf(repair.action,list.action),sent.map { it.action })
+        assertEquals(info.data,sent.first().data)
+        val opened = SystemGuardIntents.dispatch(context,listOf(info),{ work.protectingAccess(noon.later(25)) }) { true }
+        assertEquals(info.data,opened.opened?.data)
+        assertEquals(info.action,opened.opened?.action)
+    }
+
+    @Test fun protectedRepairSkipsAllDetailsFallbacks() {
+        setPolicy(strict=true)
+        val actions = mutableListOf<String?>()
+        val info = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        for (action in listOf(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+            Settings.ACTION_APP_NOTIFICATION_SETTINGS, Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)) {
+            SystemGuardIntents.dispatch(context,listOf(Intent(action),info)) {
+                actions += it.action
+                throw android.content.ActivityNotFoundException()
+            }
+        }
+        assertFalse(SystemGuardIntents.openAppInfo(context))
+        assertTrue(Settings.ACTION_MANAGE_OVERLAY_PERMISSION in actions)
+        assertFalse(Settings.ACTION_APPLICATION_DETAILS_SETTINGS in actions)
+        assertFalse(Settings.ACTION_SETTINGS in actions)
+    }
+    @Test fun manufacturerActivityRequiresAPermittedLaunchForResult() {
+        val manufacturer = Intent().setComponent(android.content.ComponentName("example.vendor","Startup"))
+        val seen = mutableListOf<Intent>()
+        fun attempt(active: Boolean, accepted: Boolean) =
+            SystemGuardIntents.dispatch(context,listOf(manufacturer),{active}) { seen += it; accepted }
+        assertEquals(SystemGuardIntents.Outcome.WITHHELD,attempt(true,true).outcome)
+        assertTrue(seen.isEmpty())
+        assertEquals(SystemGuardIntents.Outcome.UNAVAILABLE,attempt(false,false).outcome)
+        val sent = requireNotNull(attempt(false,true).opened)
+        assertEquals(manufacturer.component,sent.component)
+        assertEquals(0,sent.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }

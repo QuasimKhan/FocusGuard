@@ -1,34 +1,35 @@
 # FocusGuard v2 file inventory
 
-Working tree relative to `f55a532`. The table includes production sources, removed legacy paths, tests, resources, documentation and OpenSpec artifacts. Generated APKs and build caches are excluded.
+Android project changes relative to `f55a532`. The table includes production sources, removed legacy paths, tests, resources, documentation and OpenSpec artifacts. The separate website assets, generated APKs and build caches are excluded.
 
 | Status | Path | Change |
 | --- | --- | --- |
 | Changed | `.gitignore` | Ignore Kotlin daemon error reports and temporary sessions. |
 | Changed | `PRIVACY.md` | Explain actual private, network, encrypted file and platform backup boundaries. |
 | Changed | `README.md` | Align installation, feature access, recovery and compatibility guidance with v2. |
-| Changed | `app/build.gradle.kts` | Set 2.0.0, add Room, serialization, lifecycle, backup, splash and Android test dependencies, export the Room schema and retain the AndroidX native path library. |
-| Changed | `app/src/main/AndroidManifest.xml` | Declare backup, launcher splash, notification defaults, visibility queries and guarded receivers and services. |
+| Changed | `app/build.gradle.kts` | Set 2.0.0, add Room, serialization, lifecycle, backup, splash and Android test dependencies, export the Room schema and compile the website list for each build variant. |
+| Changed | `app/src/main/AndroidManifest.xml` | Register the system storage entry point, backup, launcher splash, notification defaults, visibility queries and guarded receivers and services. |
 | Changed | `app/src/main/java/com/focusguard/app/AccessibilityServiceScopeBuilder.kt` | Compute exact video and browser event scopes independently of app rules. |
 | Removed | `app/src/main/java/com/focusguard/app/BankingPauseExpiryReceiver.kt` | ScheduleCoordinator now handles pause expiry. |
 | Changed | `app/src/main/java/com/focusguard/app/BootReceiver.kt` | Reconcile current state only with unlocked storage and trusted system actions. |
 | Removed | `app/src/main/java/com/focusguard/app/DailyDigestReceiver.kt` | ScheduleCoordinator now schedules daily recaps. |
 | Changed | `app/src/main/java/com/focusguard/app/DnsVpnService.kt` | Start foreground promptly, load rules on IO, exclude known payment apps, account for rejections and release tunnel resources. |
-| Changed | `app/src/main/java/com/focusguard/app/DomainBlocklist.kt` | Prepare custom wildcards, normalize visible hosts and cache loaded domain rules. |
+| Changed | `app/src/main/java/com/focusguard/app/DomainBlocklist.kt` | Prepare custom wildcards, normalize visible hosts and share one domain index across browser and DNS filters. |
+| Added | `app/src/main/java/com/focusguard/app/DomainIndex.kt` | Validate the bundled list and search sorted hostnames without allocating strings for each comparison. |
 | Changed | `app/src/main/java/com/focusguard/app/FocusAccessibilityService.kt` | Limit inspection to supported feeds and addresses, verify exits and release owned accessibility objects. |
 | Changed | `app/src/main/java/com/focusguard/app/FocusCopyCatalog.kt` | Personalize greetings and shorten alert titles. |
-| Changed | `app/src/main/java/com/focusguard/app/FocusDeviceAdminReceiver.kt` | Request and verify consent, guard in-app deactivation during locks and explain removal consequences. |
+| Changed | `app/src/main/java/com/focusguard/app/FocusDeviceAdminReceiver.kt` | Request and verify consent, guard in-app deactivation during locks and report overlapping locks when Android requests a warning. |
 | Changed | `app/src/main/java/com/focusguard/app/FocusNotifier.kt` | Route all notifications through one channel-aware, immutable-action factory with timer and grouping support. |
 | Removed | `app/src/main/java/com/focusguard/app/FocusPrefs.kt` | Room and immutable policy transitions replace preference-side effects. |
 | Removed | `app/src/main/java/com/focusguard/app/FocusStatsStore.kt` | Daily repository rows replace the rolling preference store. |
 | Removed | `app/src/main/java/com/focusguard/app/ForegroundEventGate.kt` | Foreground decisions now use usage signals. |
-| Changed | `app/src/main/java/com/focusguard/app/HybridGuardService.kt` | Observe usage events during interactive time and apply foreground decisions. |
+| Changed | `app/src/main/java/com/focusguard/app/HybridGuardService.kt` | Monitor interactive usage with a single access check per poll and rebuild the baseline after a failed query. |
 | Removed | `app/src/main/java/com/focusguard/app/InterventionEdgeGesture.kt` | Shared Compose window lifecycle and inset handling replace the legacy view implementation. |
 | Changed | `app/src/main/java/com/focusguard/app/InterventionOverlayController.kt` | Own the Compose lifecycle and adaptive pause and block views for either window type. |
 | Removed | `app/src/main/java/com/focusguard/app/InterventionOverlayRules.kt` | Shared Compose window lifecycle and inset handling replace the legacy view implementation. |
-| Changed | `app/src/main/java/com/focusguard/app/LaunchableAppInventory.kt` | Invalidate labels and icon bitmaps together when installed apps or locale change. |
+| Changed | `app/src/main/java/com/focusguard/app/LaunchableAppInventory.kt` | Load labels on demand, cap the icon cache at 2 MiB and invalidate both caches on package or locale changes. |
 | Changed | `app/src/main/java/com/focusguard/app/LockPolicy.kt` | Combine a single schedule decision, global mode and temporary pass. |
-| Changed | `app/src/main/java/com/focusguard/app/MainActivity.kt` | Host the splash, lifecycle checks, five destinations, incoming routes and adaptive navigation. |
+| Changed | `app/src/main/java/com/focusguard/app/MainActivity.kt` | Host the splash and adaptive destinations, suspend idle ticking and refresh permission status on resume. |
 | Removed | `app/src/main/java/com/focusguard/app/OverlayWindowFrame.kt` | Shared Compose window lifecycle and inset handling replace the legacy view implementation. |
 | Removed | `app/src/main/java/com/focusguard/app/PendingScheduleMembershipChange.kt` | Direct transactional edits and explicit sheet confirmation replace pending callbacks. |
 | Removed | `app/src/main/java/com/focusguard/app/PendingScheduleTimeChange.kt` | Direct transactional edits and explicit sheet confirmation replace pending callbacks. |
@@ -42,21 +43,21 @@ Working tree relative to `f55a532`. The table includes production sources, remov
 | Changed | `app/src/main/java/com/focusguard/app/ScheduleSlotEvaluator.kt` | Union enabled windows by package, resolve overnight periods and detect continuous coverage. |
 | Changed | `app/src/main/java/com/focusguard/app/SettingsTamperGuard.kt` | Restrict notices to verified dedicated Settings activities during Strict Lock. |
 | Removed | `app/src/main/java/com/focusguard/app/StudentPlannerStore.kt` | The complete planner now lives in SettingsData. |
-| Changed | `app/src/main/java/com/focusguard/app/SystemGuardIntents.kt` | Request per-app battery exemption and provide manufacturer and app details fallbacks. |
+| Changed | `app/src/main/java/com/focusguard/app/SystemGuardIntents.kt` | Request per-app battery exemption and guard App info shortcuts and fallbacks during protected periods. |
 | Removed | `app/src/main/java/com/focusguard/app/UninstallPromptVerifier.kt` | Remove guesses based on installer text. Ambiguous prompts remain accessible. |
 | Changed | `app/src/main/java/com/focusguard/app/UsageAccessMonitor.kt` | Read authorized Usage Access events, including pause, stop and interaction signals. |
 | Removed | `app/src/main/java/com/focusguard/app/ui/components/AssistantGraphics.kt` | The branded reveal, shield and live rings replace static illustrations. |
 | Changed | `app/src/main/java/com/focusguard/app/ui/components/CommonComponents.kt` | Provide adaptive cards, switches, hints, sheets, fields, rings and time formatting. |
 | Changed | `app/src/main/java/com/focusguard/app/ui/components/PersonalizationSheet.kt` | Edit profile, goal, greeting, motto and coaching tone. |
 | Changed | `app/src/main/java/com/focusguard/app/ui/onboarding/PermissionAudit.kt` | Compute independent feature readiness and live service status. |
-| Changed | `app/src/main/java/com/focusguard/app/ui/onboarding/PermissionSetupScreen.kt` | Explain and launch individual grants, with explicit OEM confirmation. |
+| Changed | `app/src/main/java/com/focusguard/app/ui/onboarding/PermissionSetupScreen.kt` | Allow missing grants to be repaired while protecting active grants and OEM shortcuts during locks. |
 | Changed | `app/src/main/java/com/focusguard/app/ui/onboarding/WelcomeLaunchScreen.kt` | Guide welcome, restore, profile setup and optional access checks. |
 | Changed | `app/src/main/java/com/focusguard/app/ui/screens/AppsTab.kt` | Present searchable app rules, active selections, video and web controls. |
 | Changed | `app/src/main/java/com/focusguard/app/ui/screens/ArmorTab.kt` | Combine health, locks, admin, recovery, pause, backups, releases and the developer credit. |
 | Changed | `app/src/main/java/com/focusguard/app/ui/screens/FocusDashboard.kt` | Display personal progress, live session state, screen time and presets. |
 | Changed | `app/src/main/java/com/focusguard/app/ui/screens/InsightsTab.kt` | Compare daily totals, inspect each hour or day directly, and review app attempts and streaks. |
 | Changed | `app/src/main/java/com/focusguard/app/ui/screens/StudyModeTab.kt` | Provide session configuration, schedule editor, study shortcuts, subjects and exams. |
-| Changed | `app/src/main/java/com/focusguard/app/ui/screens/WebTab.kt` | Handle VPN consent, live shield state and custom domains. |
+| Changed | `app/src/main/java/com/focusguard/app/ui/screens/WebTab.kt` | Separate browser filtering from VPN consent and protect both filters during work. |
 | Changed | `app/src/main/java/com/focusguard/app/ui/theme/FocusGuardTheme.kt` | Define typography, spacing, shape and light and dark palette tokens. |
 | Changed | `app/src/main/res/drawable/ic_launcher_background.xml` | Paint the teal gradient behind the adaptive launcher and welcome mark. |
 | Changed | `app/src/main/res/drawable/ic_launcher_foreground.xml` | Draw the two-tone shield with a focus dial. |
@@ -88,16 +89,17 @@ Working tree relative to `f55a532`. The table includes production sources, remov
 | Changed | `app/src/test/java/com/focusguard/app/ScheduleCoordinatorTest.kt` | Exercise transactions, concurrent completion, rollback and restore guards. |
 | Changed | `app/src/test/java/com/focusguard/app/SettingsTamperGuardTest.kt` | Cover untrusted, ambiguous, dedicated and repair activities. |
 | Changed | `app/src/test/java/com/focusguard/app/StudentPlannerStoreTest.kt` | Test minute inputs, intervals, continuous schedules and exams. |
-| Changed | `app/src/test/java/com/focusguard/app/SystemGuardIntentsAndVpnTest.kt` | Test battery requests, fallback, admin activation and removal, secure settings and VPN behavior. |
+| Changed | `app/src/test/java/com/focusguard/app/SystemGuardIntentsAndVpnTest.kt` | Test battery requests, guarded fallbacks, stale reset confirmations, admin activation and removal, secure settings and VPN behavior. |
 | Removed | `app/src/test/java/com/focusguard/app/UninstallPromptVerifierTest.kt` | Strict-only targeting tests replace installer text heuristics. |
 | Changed | `gradle.properties` | Consolidate heap settings and bound local build concurrency and KSP cache writes. |
 | Added | `app/schemas/com.focusguard.app.FocusDatabase/1.json` | Check in the first Room schema for migration review. |
-| Added | `app/src/androidTest/java/com/focusguard/app/FocusGuardDeviceTest.kt` | Exercise setup, recreation, navigation, credit visibility and cancellation of locked focus. |
+| Added | `app/src/androidTest/java/com/focusguard/app/FocusGuardDeviceTest.kt` | Exercise setup, recreation, on-demand app labels, navigation, credit visibility and cancellation of locked focus. |
 | Added | `app/src/main/java/com/focusguard/app/BackupManager.kt` | Write portable snapshots and verified encrypted SAF generations with retry work. |
-| Added | `app/src/main/java/com/focusguard/app/FocusRepository.kt` | Serialize transactional Room changes, migration, observable snapshots and restore. |
-| Added | `app/src/main/java/com/focusguard/app/FocusState.kt` | Model durable settings, local dates, sessions, locks, passes and recovery deadlines. |
-| Added | `app/src/main/java/com/focusguard/app/GuardRuntime.kt` | Track foreground evidence, avoid duplicate accounting and coordinate services. |
+| Added | `app/src/main/java/com/focusguard/app/FocusRepository.kt` | Serialize Room changes, migration, snapshots, restore and the final lock check before resetting app data. |
+| Added | `app/src/main/java/com/focusguard/app/FocusState.kt` | Model durable settings, local dates, sessions, protection during all work timers, locks, passes and recovery deadlines. |
+| Added | `app/src/main/java/com/focusguard/app/GuardRuntime.kt` | Track foreground evidence, bound duplicate event history, reuse schedule results within a minute and coordinate services. |
 | Added | `app/src/main/java/com/focusguard/app/LegacyImport.kt` | Translate the four prior preference stores without mutating source files. |
+| Added | `app/src/main/java/com/focusguard/app/ManageStorageActivity.kt` | Show active locks or recovery from Android storage settings and confirm eligible resets. |
 | Added | `app/src/main/java/com/focusguard/app/Profile.kt` | Define serializable personalization and goal choices. |
 | Added | `app/src/main/java/com/focusguard/app/ProtectedApps.kt` | Resolve critical handlers and exact compatibility packages and sanitize rules. |
 | Added | `app/src/main/java/com/focusguard/app/Snapshot.kt` | Validate and migrate portable data and authenticate encrypted JSON. |
@@ -112,11 +114,12 @@ Working tree relative to `f55a532`. The table includes production sources, remov
 | Added | `app/src/main/res/xml-v28/backup_rules.xml` | Allow only the portable file, requiring encrypted transport on API 28–30. |
 | Added | `app/src/main/res/xml/backup_rules.xml` | Limit Android 8 system backups to the portable file. |
 | Added | `app/src/main/res/xml/data_extraction_rules.xml` | Separate cloud backup and device transfer inclusions. |
-| Added | `app/src/test/java/com/focusguard/app/GuardLifecycleTest.kt` | Test service disconnects, window failures, revoked grants, rule and inventory invalidation, and IPv4 and IPv6 DNS offsets. |
-| Added | `app/src/test/java/com/focusguard/app/MonitoringTest.kt` | Account for short, overlapping, protected and repeated intervals. |
+| Added | `app/src/test/java/com/focusguard/app/GuardLifecycleTest.kt` | Test service disconnects, window failures, grants, domain index coverage and corruption, cache invalidation and DNS offsets. |
+| Added | `app/src/test/java/com/focusguard/app/MonitoringTest.kt` | Account for short, overlapping, protected and delayed events and verify schedule changes and pass expiry. |
 | Added | `app/src/test/java/com/focusguard/app/NotificationControlsTest.kt` | Verify denied alerts, timer actions, child limits and summary removal. |
 | Added | `app/src/test/java/com/focusguard/app/RecoveryAndRolesTest.kt` | Test role changes, retained notification settings, Android restore and inaccessible or truncated backups. |
 | Added | `app/src/test/java/com/focusguard/app/SnapshotTest.kt` | Test current and legacy JSON, encrypted restore, revoked access, full storage, truncation and invalid values. |
+| Added | `app/src/test/java/com/focusguard/app/StorageAccessTest.kt` | Check overlapping locks, the banking pause, timer expiry, recovery and admin deactivation before erasure. |
 | Added | `app/src/test/java/com/focusguard/app/WindowEvidenceTest.kt` | Test feed IDs, stale roots, excluded packages, exit timing and resource ownership. |
 | Added | `docs/V2-files.md` | Map working tree changes to features and verification. |
 | Added | `docs/V2-verification.md` | Document the storage layout, recovery steps, runnable checks and physical device matrix. |

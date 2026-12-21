@@ -20,8 +20,8 @@ class PomodoroActionReceiver : BroadcastReceiver() {
             val finished = current.runtime.lastFinished
             return when {
                 action == "end" -> current.end(id)
-                action == "next" && finished?.id == id && current.runtime.session == null ->
-                    current.start(now,finished.goal,!finished.rest)
+                action == "next" && finished?.id == id && !finished.rest && current.runtime.session == null ->
+                    current.start(now,finished.goal,rest = true)
                 else -> current
             }
         }

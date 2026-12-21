@@ -33,33 +33,44 @@ import java.time.format.DateTimeFormatter
 
 
 @Composable
-fun AppLabel(app: AppEntry) {
+fun AppIcon(app: AppEntry, size: Dp = 40.dp) {
     val context = LocalContext.current
     var bitmap by remember(app) { mutableStateOf(AppIconBitmapCache.cached(app.packageName)) }
     LaunchedEffect(app) {
         bitmap = AppIconBitmapCache.load(context,app.packageName)
     }
+    val icon = bitmap
+    if (icon != null) Image(icon.asImageBitmap(),null,Modifier.size(size))
+    else Box(Modifier.size(size).background(colors.secondaryContainer,CircleShape),contentAlignment = Alignment.Center) {
+        Text(app.label.take(1).uppercase(),style = type.titleMedium,color = colors.onSecondaryContainer)
+    }
+}
+
+@Composable
+fun AppLabel(app: AppEntry) {
     Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(36.dp),contentAlignment = Alignment.Center) {
-            bitmap?.let { Image(it.asImageBitmap(),null,Modifier.fillMaxSize()) }
-        }
+        AppIcon(app)
         Text(app.label,style = type.titleMedium)
     }
 }
 
 @Composable
-fun AppsTab(state: FocusState, apps: List<AppEntry>, audit: PermissionAudit, route: Route) {
+fun AppsTab(state: FocusState, audit: PermissionAudit, route: Route) {
     val repo = LocalContext.current.repo
     val config = state.settings
+    val locked = state.protectingAccess(liveNow())
     var query by rememberSaveable { mutableStateOf("") }
     var web by rememberSaveable(route) { mutableStateOf(route == Route.WEB) }
     var filtered by rememberSaveable { mutableStateOf(false) }
-    val pinned = remember(config.modes,config.windows) {
-        config.modes.keys + config.windows.filter { it.enabled }.flatMap { it.packages }
+    val apps = if (web) emptyList() else rememberAppInventory()
+    val schedules = remember(config.windows,state.eligibility,config.master) { state.eligibleWindows() }
+    val pinned = remember(config.modes,schedules) {
+        config.modes.keys + schedules.flatMap { it.packages }
     }
     val list = remember(apps,query,pinned,filtered) {
-        apps.filter { (!filtered || it.packageName in pinned) &&
-            (it.label.contains(query.trim(),true) || it.packageName.contains(query.trim(),true)) }
+        val term = query.trim()
+        apps.orEmpty().filter { (!filtered || it.packageName in pinned) &&
+            (it.label.contains(term,true) || it.packageName.contains(term,true)) }
             .sortedByDescending { it.packageName in pinned }
     }
     val scroll = rememberLazyListState()
@@ -89,7 +100,7 @@ fun AppsTab(state: FocusState, apps: List<AppEntry>, audit: PermissionAudit, rou
                         HorizontalDivider(color = LocalContentColor.current.copy(alpha = .16f))
                         val blocked = config.modes.values.count { it == LockAction.BLOCK }
                         val paused = config.modes.values.count { it == LockAction.PAUSE }
-                        val scheduled = config.windows.filter { it.enabled }.flatMap { it.packages }.distinct().size
+                        val scheduled = schedules.flatMap { it.packages }.distinct().size
                         FlowRow(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.SpaceBetween) {
                             listOf("Blocked" to blocked,"Pause" to paused,"Scheduled" to scheduled).forEach { (name,count) ->
                                 Column(Modifier.padding(top = 4.dp,end = 8.dp).semantics(mergeDescendants = true) {}) {
@@ -103,10 +114,13 @@ fun AppsTab(state: FocusState, apps: List<AppEntry>, audit: PermissionAudit, rou
             }
             item("feeds") {
                 Panel("Short videos","Uses optional Accessibility to leave recognized YouTube Shorts and Instagram and Facebook Reels. Layout changes and hidden controls may affect detection.") {
-                    Toggle("Exit Shorts & Reels",config.feeds,!state.locked(repo.now()) || !config.feeds) { value ->
-                        repo.settings { it.copy(feeds = value) }
+                    var disable by rememberSaveable { mutableStateOf(false) }
+                    Toggle("Exit Shorts & Reels",config.feeds,!locked || !config.feeds) { value ->
+                        if (value) repo.settings { it.copy(feeds = true) } else disable = true
                     }
-                    if (config.feeds && !audit.connected) StatusLabel("Connect Accessibility in Settings",false)
+                    if (disable) ConfirmAction("Turn off the video filter?","Shorts and Reels will stay open.",
+                        "Turn off",{ disable = false }) { repo.settings { it.copy(feeds = false) } }
+                    if (config.feeds && !audit.connected) ConnectFilters(state)
                 }
             }
             item("search") {
@@ -118,18 +132,19 @@ fun AppsTab(state: FocusState, apps: List<AppEntry>, audit: PermissionAudit, rou
                         Option("With rules",filtered) { filtered = true }
                         if (query.isNotEmpty()) TextButton({ query = "" }) { Text("Clear") }
                     }
-                    if (state.fixed) Note("You can tighten rules until the lock ends.")
+                    if (locked) Note("You can tighten rules until the lock ends.")
                 }
             }
-            if (list.isEmpty()) item("empty") { Note(if (filtered && query.isEmpty()) "No app rules yet" else "No matching apps") }
+            if (apps == null) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else if (list.isEmpty()) item("empty") { Note(if (filtered && query.isEmpty()) "No app rules yet" else "No matching apps") }
             items(list,key = { "app/${it.packageName}" }) { app ->
                 val pkg = app.packageName
                 val mode = config.modes[pkg] ?: LockAction.ALLOW
                 Panel {
                     AppLabel(app)
-                    val hours = config.windows.filter { it.enabled && pkg in it.packages }
+                    val hours = schedules.filter { pkg in it.packages }
                     if (hours.isNotEmpty()) StatusLabel(hours.joinToString { it.label },true)
-                    Segments(listOf("Open","Pause","Block"),mode.ordinal,{ !state.fixed || it >= mode.ordinal }) { index ->
+                    Segments(listOf("Open","Pause","Block"),mode.ordinal,{ !locked || it >= mode.ordinal }) { index ->
                         val action = LockAction.entries[index]
                         repo.settings { it.copy(modes = if (action == LockAction.ALLOW) it.modes - pkg else it.modes + (pkg to action)) }
                     }

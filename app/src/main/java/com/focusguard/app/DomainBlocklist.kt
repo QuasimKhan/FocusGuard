@@ -1,12 +1,11 @@
 package com.focusguard.app
 
 import android.content.Context
-import java.io.BufferedReader
-import java.io.InputStreamReader
 
 object DomainBlocklist {
+    val loaded get() = staticDomains != null
     @Volatile
-    private var staticDomains: Set<String>? = null
+    private var staticDomains: DomainIndex? = null
 
     private val blockedTlds = setOf("xxx", "porn", "adult", "sex", "cam", "cams")
 
@@ -37,22 +36,11 @@ object DomainBlocklist {
         staticDomains?.let { return it.size }
         synchronized(this) {
             staticDomains?.let { return it.size }
-            val loaded = HashSet<String>(135_000)
-            try {
-                context.assets.open("blocked_domains.txt").use { stream ->
-                    BufferedReader(InputStreamReader(stream)).useLines { lines ->
-                        lines.forEach { line ->
-                            val domain = line.trim().lowercase()
-                            if (domain.isNotEmpty() && !domain.startsWith("#")) {
-                                loaded.add(domain)
-                            }
-                        }
-                    }
-                }
+            val loaded = try {
+                context.assets.open("domains.idx").use(DomainIndex::read)
             } catch (_: Exception) {
                 return 0
             }
-            if (loaded.isEmpty()) return 0
             staticDomains = loaded
             return loaded.size
         }
@@ -75,12 +63,13 @@ object DomainBlocklist {
         if (cached.rules != rules) cached = Compiled(rules)
     }
 
-    fun isBlocked(context: Context, queryDomain: String): Boolean {
+    fun isBlocked(context: Context, queryDomain: String, browser: Boolean = false): Boolean {
         val config = context.repo.state.value?.settings ?: return false
         if (!config.master) return false
+        val adult = if (browser) config.browserAdult else config.web
         val domain = normalize(queryDomain)
         val custom = cached
-        return matchesBlocklist(domain, if (config.web) staticDomains.orEmpty() else emptySet(), custom.rules, custom.patterns, config.web)
+        return matchesBlocklist(domain, if (adult) staticDomains.orEmpty() else emptySet(), custom.rules, custom.patterns, adult)
     }
 
     internal fun wildcardToRegex(rule: String): Regex {

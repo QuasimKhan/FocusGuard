@@ -28,6 +28,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -46,22 +49,11 @@ import androidx.lifecycle.repeatOnLifecycle
 
 class MainActivity : ComponentActivity() {
     private var link by mutableStateOf<Route?>(null)
-    private var inventory by mutableStateOf<List<AppEntry>>(emptyList())
-    private var audit by mutableStateOf(PermissionAudit())
-    private var load: Job? = null
+    private var audit by mutableStateOf(PermissionAudit(adminKnown = false))
     private val invalidate = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = refreshInventory(true)
-    }
-
-    private fun refreshInventory(clear: Boolean) {
-        load?.cancel()
-        load = lifecycleScope.launch {
-            val apps = withContext(Dispatchers.IO) {
-                if (clear) LaunchableAppInventory.invalidate()
-                ProtectedApps.refresh(applicationContext)
-                LaunchableAppInventory.load(applicationContext).filterNot { ProtectedApps.contains(it.packageName) }
-            }
-            inventory = apps
+        override fun onReceive(context: Context, intent: Intent) {
+            LaunchableAppInventory.invalidate()
+            repo.scope.launch { repo.refreshEligibility() }
         }
     }
 
@@ -75,34 +67,44 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) link = Route.resolve(intent)
+        if (savedInstanceState == null) {
+            link = Route.resolve(intent)
+            // Package changes may have occurred with no activity registered.
+            LaunchableAppInventory.invalidate()
+        }
         lifecycleScope.launch(Dispatchers.IO) { FocusNotifier.initializeChannels(applicationContext) }
         ContextCompat.registerReceiver(this,invalidate,IntentFilter().apply {
             listOf(Intent.ACTION_PACKAGE_ADDED,Intent.ACTION_PACKAGE_CHANGED,Intent.ACTION_PACKAGE_REMOVED)
                 .forEach { addAction(it) }
             addDataScheme("package")
         },ContextCompat.RECEIVER_NOT_EXPORTED)
-        ContextCompat.registerReceiver(this,invalidate,IntentFilter(Intent.ACTION_LOCALE_CHANGED),
+        ContextCompat.registerReceiver(this,invalidate,IntentFilter(Intent.ACTION_LOCALE_CHANGED).apply {
+            addAction(android.telecom.TelecomManager.ACTION_DEFAULT_DIALER_CHANGED)
+            addAction(android.provider.Telephony.Sms.Intents.ACTION_DEFAULT_SMS_PACKAGE_CHANGED)
+        },
             ContextCompat.RECEIVER_NOT_EXPORTED)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                refreshInventory(false)
                 launch(Dispatchers.IO) {
                     runCatching { ScheduleCoordinator.check(applicationContext) }
-                    while (isActive) {
-                        val current = repo.state.value
-                        if (current != null && (current.runtime.session != null || current.runtime.unlocking != null ||
-                            current.runtime.banking != null || current.runtime.recovering != null)) runCatching { repo.reconcile() }
-                        delay(1000)
-                    }
+                    repo.state.map { it?.runtime?.hasDeadlines == true }.distinctUntilChanged()
+                        .collectLatest { timed ->
+                            if (timed) while (isActive) {
+                                delay(1000)
+                                runCatching { repo.reconcile() }
+                            }
+                        }
                 }
-                var previous: PermissionAudit? = null
-                while (isActive) {
-                    audit = withContext(Dispatchers.IO) { PermissionAudit.read(applicationContext) }
-                    if (previous?.usage != audit.usage || previous.display != audit.display)
-                        GuardRuntime.refresh(applicationContext)
-                    previous = audit
-                    delay(1500)
+                repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    launch { repo.refreshEligibility() }
+                    while (isActive) {
+                        val previous = audit
+                        audit = withContext(Dispatchers.IO) { PermissionAudit.read(applicationContext) }
+                        if (previous.usage != audit.usage || previous.display != audit.display)
+                            GuardRuntime.refresh(applicationContext)
+                        val settling = previous != audit || audit.loading || audit.connected != audit.accessibility
+                        delay(if (settling || !audit.rulesReady) 1500L else 5000L)
+                    }
                 }
             }
         }
@@ -126,7 +128,7 @@ class MainActivity : ComponentActivity() {
                             value == null && error != null -> Button({ repo.initialize() }) { Text("$error Retry") }
                             value == null -> CircularProgressIndicator()
                             !value.runtime.ready -> Setup(value,audit)
-                            else -> Dashboard(value,inventory,audit,route) { route = it }
+                            else -> Dashboard(value,audit,route) { route = it }
                         }
                         SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
                     }
@@ -142,7 +144,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Dashboard(state: FocusState, apps: List<AppEntry>, audit: PermissionAudit, route: Route, go: (Route) -> Unit) {
+private fun Dashboard(state: FocusState, audit: PermissionAudit, route: Route, go: (Route) -> Unit) {
     val context = LocalContext.current
     val holder = rememberSaveableStateHolder()
     BackHandler(enabled = route != Route.HOME) { go(Route.HOME) }
@@ -179,10 +181,10 @@ private fun Dashboard(state: FocusState, apps: List<AppEntry>, audit: Permission
                         holder.SaveableStateProvider(page.name) {
                             when (page) {
                                 Destination.FOCUS -> FocusDashboard(state,audit,go)
-                                Destination.BLOCK -> AppsTab(state,apps,audit,route)
-                                Destination.STUDY -> StudyModeTab(state,apps,route,audit)
-                                Destination.INSIGHTS -> InsightsTab(state,apps,audit)
-                                Destination.SETTINGS -> ArmorTab(state,audit,route)
+                                Destination.BLOCK -> AppsTab(state,audit,route)
+                                Destination.STUDY -> StudyModeTab(state,route,audit)
+                                Destination.INSIGHTS -> InsightsTab(state,audit)
+                                Destination.SETTINGS -> ArmorTab(state,audit,route,go)
                             }
                         }
                     }

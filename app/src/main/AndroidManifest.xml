@@ -27,6 +27,7 @@
     <application
         android:name=".FocusApplication"
         android:allowBackup="true"
+        android:manageSpaceActivity="com.focusguard.app.ManageStorageActivity"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
@@ -36,6 +37,13 @@
         android:theme="@style/Theme.FocusGuard">
         <meta-data android:name="com.google.firebase.messaging.default_notification_icon" android:resource="@drawable/ic_stat_focusguard" />
         <meta-data android:name="com.google.firebase.messaging.default_notification_color" android:resource="@color/notification_accent" />
+
+        <!-- Android Settings can request storage management. Launching never erases data. -->
+        <activity
+            android:name=".ManageStorageActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:permission="android.permission.CLEAR_APP_USER_DATA" />
 
         <activity
             android:name=".MainActivity"

@@ -5,7 +5,6 @@ import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -13,6 +12,7 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 
 object SystemGuardIntents {
+    private const val batteryRequest = Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
 
     fun isAccessibilityEnabledInSystem(context: Context): Boolean {
         if (GuardRuntime.connected.value) return true
@@ -47,12 +47,10 @@ object SystemGuardIntents {
         return pm.isIgnoringBatteryOptimizations(context.packageName)
     }
 
-    fun openAccessibilitySettings(context: Context): Boolean =
-        safeStartActivity(
-            context,
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
-            fallbackIntent = Intent(Settings.ACTION_SETTINGS)
-        )
+    fun openAccessibilitySettings(context: Context) = accessibilityPanel(context).opened != null
+
+    internal fun accessibilityPanel(context: Context) = dispatch(context,
+        listOf(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),Intent(Settings.ACTION_SETTINGS)))
 
     fun openNotificationSettings(context: Context): Boolean {
         val appNotifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -88,28 +86,71 @@ object SystemGuardIntents {
             fallbackIntent = Intent(Settings.ACTION_WIRELESS_SETTINGS)
         )
 
-    private fun startSystemPanel(context: Context, intent: Intent): Boolean = try {
-        // Starting an activity can succeed even when package visibility filters resolveActivity.
-        if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-        true
-    } catch (_: RuntimeException) {
-        false
+    // Android can hide a handler from resolveActivity while still allowing the launch.
+    // Never cache the decision across attempts, even within a single click.
+    enum class Outcome { OPENED, WITHHELD, LOADING, UNAVAILABLE }
+    data class Dispatch(val outcome: Outcome, val opened: Intent? = null)
+
+    internal fun dispatch(
+        context: Context, candidates: List<Intent>,
+        protected: () -> Boolean? = { context.repo.state.value?.protectingAccess(context.repo.now()) },
+        launch: (Intent) -> Boolean = { context.startActivity(it); true }
+    ): Dispatch {
+        var outcome = Outcome.UNAVAILABLE
+        for ((index,candidate) in candidates.withIndex()) {
+            val intent = Intent(candidate)
+            // Manufacturer panels use ActivityResult even from a wrapped Compose context.
+            if (intent.component == null && context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val restricted = intent.action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS || intent.component != null
+            val active = protected()
+            if (active != false && (restricted || alreadyGranted(context,intent.action))) {
+                outcome = if (active == null) Outcome.LOADING else Outcome.WITHHELD
+                if (index == 0) return Dispatch(outcome)
+                continue
+            }
+            try {
+                if (launch(intent)) return Dispatch(Outcome.OPENED,intent)
+            } catch (_: RuntimeException) {
+                // Missing or denied panel. Try the next permitted repair panel.
+            }
+        }
+        return Dispatch(outcome)
     }
+
+    private fun alreadyGranted(context: Context, action: String?) = runCatching {
+        when (action) {
+            Settings.ACTION_USAGE_ACCESS_SETTINGS -> UsageAccessMonitor.hasUsageAccess(context)
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION -> UsageAccessMonitor.hasOverlayPermission(context)
+            Settings.ACTION_ACCESSIBILITY_SETTINGS -> GuardRuntime.connected.value
+            Settings.ACTION_APP_NOTIFICATION_SETTINGS -> FocusNotifier.granted(context)
+            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM -> ScheduleCoordinator.canScheduleExact(context)
+            batteryRequest,
+            Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS -> isBatteryUnrestricted(context)
+            else -> false
+        }
+    }.getOrDefault(false)
 
     enum class BatteryPanel { REQUEST, APP_DETAILS, LIST, UNAVAILABLE }
 
-    fun openUnrestrictedBatterySettings(context: Context): BatteryPanel {
-        val granted = runCatching { isBatteryUnrestricted(context) }.getOrDefault(false)
-        return chooseBatteryPanel(context, granted) { startSystemPanel(context,it) }
-    }
+    fun openUnrestrictedBatterySettings(context: Context): BatteryPanel =
+        chooseBatteryPanel(context,runCatching { isBatteryUnrestricted(context) }.getOrDefault(false)) {
+            context.startActivity(it)
+            true
+        }
 
     internal fun chooseBatteryPanel(context: Context, granted: Boolean, launch: (Intent) -> Boolean): BatteryPanel {
-        if (!granted && launch(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                Uri.fromParts("package", context.packageName, null)))) return BatteryPanel.REQUEST
-        if (launch(appInfoIntent(context))) return BatteryPanel.APP_DETAILS
-        if (launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))) return BatteryPanel.LIST
-        return BatteryPanel.UNAVAILABLE
+        val candidates = buildList {
+            if (!granted) add(Intent(batteryRequest,
+                Uri.fromParts("package", context.packageName, null)))
+            add(appInfoIntent(context))
+            add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+        return when (dispatch(context,candidates,launch = launch).opened?.action) {
+            batteryRequest -> BatteryPanel.REQUEST
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS -> BatteryPanel.APP_DETAILS
+            Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS -> BatteryPanel.LIST
+            else -> BatteryPanel.UNAVAILABLE
+        }
     }
 
     fun supportsOemAutoStart(context: Context): Boolean {
@@ -117,26 +158,10 @@ object SystemGuardIntents {
             context.packageManager.hasSystemFeature("com.samsung.feature.samsung_experience_mobile")
     }
 
-    fun openAutoStartSettings(context: Context) {
-        for (intent in getOemAutoStartIntents()) {
-            try {
-                if (context.packageManager.resolveActivity(
-                                intent,
-                                PackageManager.MATCH_DEFAULT_ONLY
-                        ) != null
-                ) {
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
-                    return
-                }
-            } catch (_: Exception) {}
-        }
-        openAppInfo(context)
-    }
+    fun openAutoStartSettings(context: Context, launch: (Intent) -> Unit): Boolean =
+        dispatch(context,getOemAutoStartIntents(),launch = { launch(it); true }).opened?.component != null
 
-    fun openAppInfo(context: Context) {
-        safeStartActivity(context, appInfoIntent(context), fallbackIntent = Intent(Settings.ACTION_SETTINGS))
-    }
+    fun openAppInfo(context: Context) = safeStartActivity(context,appInfoIntent(context),null)
 
     fun openUsageAccessSettings(context: Context): Boolean {
         val withPackage = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
@@ -164,33 +189,8 @@ object SystemGuardIntents {
         )
 
     internal fun safeStartActivity(
-        context: Context,
-        intent: Intent,
-        fallbackIntent: Intent? = appInfoIntent(context)
-    ): Boolean {
-        val prepared = Intent(intent).apply {
-            if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        try {
-            if (prepared.resolveActivity(context.packageManager) != null) {
-                context.startActivity(prepared)
-                return true
-            }
-        } catch (_: Exception) {}
-
-        if (fallbackIntent != null) {
-            val fallbackPrepared = Intent(fallbackIntent).apply {
-                if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            try {
-                if (fallbackPrepared.resolveActivity(context.packageManager) != null) {
-                    context.startActivity(fallbackPrepared)
-                    return true
-                }
-            } catch (_: Exception) {}
-        }
-        return false
-    }
+        context: Context, intent: Intent, fallbackIntent: Intent? = appInfoIntent(context)
+    ) = dispatch(context,listOfNotNull(intent,fallbackIntent)).outcome == Outcome.OPENED
 
     private fun getOemAutoStartIntents(): List<Intent> {
         val brand = "${Build.BRAND} ${Build.MANUFACTURER}".lowercase()

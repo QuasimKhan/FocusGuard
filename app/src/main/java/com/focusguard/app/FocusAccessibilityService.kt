@@ -39,7 +39,10 @@ class FocusAccessibilityService : AccessibilityService() {
         GuardRuntime.connected.value = true
         startup = repo.scope.launch {
             repo.initialize().join()
-            withContext(Dispatchers.Main) { refresh() }
+            if (repo.state.value == null) return@launch
+            repo.refreshEligibility()
+            repo.reconcile()
+            GuardRuntime.refresh(applicationContext)
         }
     }
 
@@ -47,7 +50,7 @@ class FocusAccessibilityService : AccessibilityService() {
         val state = repo.state.value ?: return
         val active = state.runtime.ready && state.settings.master && state.runtime.banking == null
         val wanted = AccessibilityServiceScopeBuilder.buildMonitoredPackages(
-            active && state.settings.feeds, active && (state.settings.web || state.settings.domains.isNotEmpty()))
+            active && state.settings.feeds, active && state.settings.inspectBrowsers)
         if (wanted != packages || wanted.isEmpty()) {
             reset()
             packages = wanted
@@ -61,6 +64,9 @@ class FocusAccessibilityService : AccessibilityService() {
                 packages = emptySet()
                 GuardRuntime.problem.value = "Reconnect the accessibility filter."
             }
+        }
+        intervention.domain?.let { host ->
+            if (!DomainBlocklist.isBlocked(this,host,browser = true)) intervention.removeFor(this)
         }
         if (state.runtime.banking != null) runCatching { disableSelf() }
         GuardRuntime.hybrid?.wake()
@@ -88,6 +94,14 @@ class FocusAccessibilityService : AccessibilityService() {
         ownedResults(windows.orEmpty(),Build.VERSION.SDK_INT < 33,{ it.recycle() }) { owned ->
             val window = owned.firstOrNull { it.isFocused && it.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
                 !it.isInPictureInPictureMode } ?: return@runCatching null
+            val frame = Rect().also(window::getBoundsInScreen)
+            val others = owned.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.id != window.id }
+            val display = screenBounds() ?: return@runCatching null
+            if (!safePane(frame,display.width(),display.height(),others.isNotEmpty()) ||
+                others.any { other ->
+                    val adjacent = Rect().also(other::getBoundsInScreen)
+                    adjacent.isEmpty || Rect.intersects(frame,adjacent)
+                }) return@runCatching null
             block(window)
         }
     }.getOrNull()
@@ -155,7 +169,7 @@ class FocusAccessibilityService : AccessibilityService() {
                             it.packageName?.toString() == pkg }?.text?.toString()?.let(DomainBlocklist::normalize)
                     }
                     if (!host.isNullOrBlank() && host.length <= 253 && host.none(Char::isWhitespace)) {
-                        if (DomainBlocklist.isBlocked(this,host)) {
+                        if (DomainBlocklist.isBlocked(this,host,browser = true)) {
                             GuardRuntime.show(this,pkg,LockDecision(LockAction.BLOCK,LockReason.GLOBAL_BLOCK),
                                 Rect().also(window::getBoundsInScreen),host,window.id.toLong())
                         } else if (overlay.domain != null) overlay.removeFor(this)
@@ -164,7 +178,8 @@ class FocusAccessibilityService : AccessibilityService() {
                 true
             }
         }
-        if (!GuardRuntime.guard.value && found != true) overlay.removeFor(this)
+        if (found != true) overlay.removeFor(this)
+        if (overlay.domain != null) candidate = pkg
         if (overlay.domain != null || exiting?.let { tick - it.second <= 2500 } == true) main.postDelayed(followUp,400)
     }
 
@@ -192,13 +207,24 @@ class FocusAccessibilityService : AccessibilityService() {
         if (intervention.domain != null) intervention.removeFor(this)
     }
 
-    override fun onInterrupt() = reset()
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        intervention.remove()
+        reset()
+        GuardRuntime.hybrid?.wake()
+    }
+
+    override fun onInterrupt() {
+        intervention.remove()
+        reset()
+    }
 
     private fun detach() {
         startup?.cancel()
         reset()
         intervention.removeFor(this)
         if (GuardRuntime.accessibility === this) {
+            intervention.remove()
             GuardRuntime.accessibility = null
             GuardRuntime.connected.value = false
             GuardRuntime.hybrid?.wake()

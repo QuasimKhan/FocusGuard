@@ -65,4 +65,5 @@
 - [x] 8.1 Replace the adaptive and themed launcher mark. Refresh setup, the rule list and intervention screens, add the Settings credit and verify scalable layouts.
 - [x] 8.2 Replace ambiguous sliders with directly labeled charts, accessible hourly detail and clear empty states. Limit idle countdown redraws.
 - [x] 8.3 Route battery setup to FocusGuard's own exemption prompt with a safe fallback and live verification.
-- [x] 8.4 Surface optional uninstall protection for Strict Lock and locked work. Verify Android admin status, cancellation, removal warnings, independent release and recovery from overlapping and partial schedules.
+- [x] 8.4 Verify consent to Device Admin before Strict Lock, focus sessions and new schedules. Verify Android admin status, cancellation, removal warnings, independent release and recovery from overlapping and partial schedules.
+- [x] 8.5 Protect FocusGuard settings and delegated storage resets across overlapping timers, Strict Lock and study windows. Verify the banking pause, recovery, cancellation and confirmed reset while keeping Android Settings accessible.

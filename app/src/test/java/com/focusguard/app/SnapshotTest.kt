@@ -6,18 +6,27 @@ import java.time.*
 
 
 class SnapshotTest {
-    private val original = Snapshot.from(enabled.copy(settings=SettingsData(windows=listOf(allDay),domains=setOf("example.org")),
+    private val original = Snapshot.from(enabled.copy(settings=SettingsData(browserAdult=false,windows=listOf(allDay),domains=setOf("example.org")),
         days=mapOf("2026-12-01" to Day(focused=50,hours=mapOf(12 to 400L)))))
     private val raw = original.encode()
     private fun rejects(text: String) = assertTrue(runCatching { Snapshot.decode(text.toByteArray()) }.isFailure)
     @Test fun roundTrip() = assertEquals(original,Snapshot.decode(raw))
     @Test fun migration() {
-        val prior = raw.decodeToString().replace("\"version\":2","\"version\":1").replace("\"days\":","\"history\":")
+        val prior = raw.decodeToString().replace("\"version\":3","\"version\":1").replace("\"days\":","\"history\":")
+            .replace("\"browserAdult\":false,","")
             .replace("\"greeting\":\"\",","").replace("\"checkIn\":false,","")
         assertEquals(original,Snapshot.decode(prior.toByteArray()))
     }
+    @Test fun migrateVpnChoice() {
+        val old = raw.decodeToString().replace("\"version\":3","\"version\":2")
+            .replace("\"browserAdult\":false,","")
+        assertEquals(original,Snapshot.decode(old.toByteArray()))
+        val vpn = Snapshot.decode(old.replace("\"web\":false","\"web\":true").toByteArray())
+        assertTrue(vpn.settings.web && vpn.settings.browserAdult)
+    }
+    @Test fun missingBrowserChoice() = rejects(raw.decodeToString().replace("\"browserAdult\":false,",""))
     @Test fun missingField() = rejects(raw.decodeToString().replace("\"greeting\":\"\",",""))
-    @Test fun futureVersion() = rejects(raw.decodeToString().replace("\"version\":2","\"version\":3"))
+    @Test fun futureVersion() = rejects(raw.decodeToString().replace("\"version\":3","\"version\":4"))
     @Test fun wrongType() = rejects(raw.decodeToString().replace("\"work\":25","\"work\":\"25\""))
     @Test fun invalidRange() = rejects(original.copy(settings=SettingsData(work=0)).encode().decodeToString())
     @Test fun truncation() = rejects(raw.decodeToString().dropLast(1))
@@ -61,4 +70,11 @@ class SnapshotTest {
         }.exceptionOrNull()
         assertEquals("read denied",error?.message)
     }
+
+    @Test fun recoveryAndGrantStateStayLocal() {
+        val pending = strict.copy(settings=SettingsData(windows=listOf(allDay))).recover(noon).requestUnlock(noon)
+        val raw = Snapshot.from(pending).encode().decodeToString()
+        assertFalse("recoveryReview" in raw || "unlockId" in raw || "eligibility" in raw || "recovering" in raw)
+    }
+
 }

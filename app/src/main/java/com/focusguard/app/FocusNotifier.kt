@@ -120,7 +120,7 @@ object FocusNotifier {
             manager.cancel(205)
             return
         }
-        manager.cancel(206)
+        if (!phase.rest) manager.cancel(206)
         val body = if (phase.rest) "Take a moment to recharge." else listOf(phase.subject,phase.goal).filter(String::isNotBlank).joinToString(" · ")
         val n = builder(context,Kind.TIMER,if(phase.rest) "Break in progress" else "Focus in progress",body,Route.TIMER)
             .setOngoing(true).setAutoCancel(false).setWhen(now.wall + phase.timer.remaining(now))
@@ -134,10 +134,10 @@ object FocusNotifier {
         val profile = state.settings.profile
         val (title,body) = FocusCopyCatalog.pomodoroComplete(profile.coachingTone,phase.minutes,phase.subject,phase.rest,profile.displayName)
         val n = builder(context,Kind.COMPLETE,title,body,Route.TIMER)
-        if (state.runtime.session == null && phase.rest && state.settings.lockWork)
+        if (state.runtime.session == null && phase.rest)
             n.addAction(0,"Set up focus",link(context,Route.TIMER))
-        else if (state.runtime.session == null && (phase.rest || state.settings.rest > 0))
-            n.addAction(0,if (phase.rest) "Start focus" else "Start break",command(context,phase,"next"))
+        else if (state.runtime.session == null && state.settings.rest > 0)
+            n.addAction(0,"Start break",command(context,phase,"next"))
         post(context,206,n)
     }
 

@@ -47,14 +47,20 @@ fun BackupPanel(state: FocusState, welcome: Boolean = false, restored: () -> Uni
     var reading by rememberSaveable { mutableStateOf(false) }
     var preview by remember { mutableStateOf<Snapshot?>(null) }
     var reviewed by remember { mutableStateOf<SettingsData?>(null) }
+    var review by remember { mutableStateOf<ManagementReview?>(null) }
     var busy by remember { mutableStateOf(false) }
     var issue by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     fun choose(uri: Uri?, restore: Boolean) {
+        review?.cancel()
+        review = null
         selected = uri
         reading = restore
         preview = null
         issue = ""
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(state.accessVersion) {
+        onPauseOrDispose { if (review != null) choose(null,false) }
     }
     val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { choose(it,false) }
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { choose(it,true) }
@@ -81,7 +87,10 @@ fun BackupPanel(state: FocusState, welcome: Boolean = false, restored: () -> Uni
             }
             if (status.enabled) {
                 OutlinedButton({ runBackup { backup.export() } },enabled = !busy) { Text("Save now") }
-                TextButton({ runBackup { backup.disable() } },enabled = !busy) { Text("Stop automatic saves") }
+                var confirmStop by rememberSaveable { mutableStateOf(false) }
+                TextButton({ confirmStop = true },enabled = !busy) { Text("Stop automatic saves") }
+                if (confirmStop) ConfirmAction("Stop automatic saves?","Existing backup files will remain in your folder.",
+                    "Stop saving",{ confirmStop = false },true) { runBackup { backup.disable() } }
             }
         }
     }
@@ -98,7 +107,7 @@ fun BackupPanel(state: FocusState, welcome: Boolean = false, restored: () -> Uni
                     amount(snapshot.settings.windows.size,"schedule"),amount(snapshot.days.size,"day")).joinToString(" · "))
                 Text("Replace your current profile, rules, planner and history with this copy? Permissions stay on this device.")
                 Button({ runBackup {
-                    repo.restore(snapshot,requireNotNull(reviewed))
+                    repo.restore(snapshot,requireNotNull(reviewed),review)
                     choose(null,false)
                     restored()
                 } },enabled = !busy) { Text("Replace and restore") }
@@ -119,7 +128,10 @@ fun BackupPanel(state: FocusState, welcome: Boolean = false, restored: () -> Uni
                     try {
                         if (reading) {
                             reviewed = state.settings
-                            preview = backup.read(uri,chars)
+                            val ticket = repo.review(state)
+                            review = ticket
+                            val loaded = backup.read(uri,chars)
+                            if (ticket === review) preview = loaded
                         } else {
                             backup.enable(uri,chars)
                             choose(null,false)

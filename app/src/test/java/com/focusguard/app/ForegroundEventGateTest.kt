@@ -29,4 +29,20 @@ class ForegroundEventGateTest {
         feed(a,a.copy(type=2,time=10010),a.copy(time=10030))
         assertEquals(1L,tracker.epoch)
     }
+    @Test fun essentialNeighborIsAmbiguousInEitherOrder() {
+        for (pkg in listOf("com.android.settings","com.focusguard.app","com.android.permissioncontroller")) {
+            for (first in listOf(true,false)) {
+                val panes = ForegroundTracker()
+                val essential = b.copy(pkg=pkg,time=if (first) 9999 else 10020)
+                panes.accept(listOf(essential,a),10500)
+                assertTrue(panes.multiple)
+                val usage = panes.accept(listOf(a.copy(type=7,time=10600)),11000)
+                assertTrue(panes.multiple)
+                assertTrue(usage.all { it.pkg == "a" })
+                panes.accept(listOf(essential.copy(type=2,time=11100)),11200)
+                assertFalse(panes.multiple)
+                assertEquals("a",panes.current?.pkg)
+            }
+        }
+    }
 }

@@ -7,41 +7,35 @@ import android.content.Context
 import android.content.Intent
 
 object UninstallProtection {
-    const val explanation = "Android will ask you to deactivate FocusGuard before uninstalling it. This stays on after a session until you remove it in Settings."
+    const val explanation = "Device admin adds a deactivation step before uninstall and stays active between sessions. Android Settings can still open FocusGuard’s App info. Your phone may still allow Force stop, clearing data or removal."
 
     private fun component(context: Context) = ComponentName(context, FocusDeviceAdminReceiver::class.java)
 
-    fun active(context: Context): Boolean = runCatching {
+    fun status(context: Context): Boolean? = context.repo.observeAdmin(runCatching {
         context.getSystemService(DevicePolicyManager::class.java).isAdminActive(component(context))
-    }.getOrDefault(false)
+    }.getOrNull())
 
-    fun remove(context: Context): kotlinx.coroutines.Job {
-        val app = context.applicationContext
-        // Serialize a user-confirmed removal with simultaneous lock changes.
-        return app.repo.update { state, now ->
-            if (state.locked(now)) {
-                app.repo.error.value = "Finish your locks first, or manage device admin in Android Settings."
-            } else if (active(app)) {
-                runCatching { app.getSystemService(DevicePolicyManager::class.java).removeActiveAdmin(component(app)) }
-                    .onFailure { app.repo.error.value = "Use Device admin apps in Android Settings to deactivate." }
-            }
-            state
+    fun active(context: Context) = status(context) == true
+
+    internal fun remove(context: Context, review: ManagementReview? = context.repo.review()) =
+        context.repo.removeAdmin(review) {
+            context.getSystemService(DevicePolicyManager::class.java).removeActiveAdmin(component(context))
         }
-    }
 
     fun warning(state: FocusState?, now: Now): String {
-        val current = state?.reconcile(now)
-        val reason = when {
-            current?.runtime?.strict == true -> "Strict Lock is active. You can request unlock in FocusGuard Settings."
-            current?.runtime?.session?.locked == true -> "A locked focus session is still running."
-            current?.active(now) == true -> "Your study hours are active."
-            else -> "Check your local backup before uninstalling."
-        }
-        return "$reason Deactivating removes the uninstall safeguard."
+        val current = state
+        val reasons = current?.activeLockLabels(now).orEmpty()
+        if (reasons.isNotEmpty()) return reasons.joinToString("\n") +
+            "\nDeactivating device admin removes the extra step before uninstall."
+        return if (current == null) "Review any active session in FocusGuard. You can still deactivate device admin here."
+            else "Check your local backup before uninstalling. Deactivation removes the extra step before uninstall."
     }
 }
 
 class FocusDeviceAdminReceiver : DeviceAdminReceiver() {
+    override fun onEnabled(context: Context, intent: Intent) { context.repo.observeAdmin(true) }
+    override fun onDisabled(context: Context, intent: Intent) { context.repo.observeAdmin(false) }
+
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence =
         UninstallProtection.warning(context.repo.state.value, context.repo.now())
 }

@@ -58,8 +58,10 @@ class FocusPrefsReliabilityTest {
     }
     @Test fun recoveryWaitsForOtherLocks() {
         val waiting = scheduled.start(noon,"").recover(noon).reconcile(noon.later(15))
-        assertTrue(waiting.active(noon))
-        assertFalse(waiting.reconcile(noon.later(25)).active(noon))
+        assertTrue(waiting.active(noon.later(15)))
+        assertTrue(waiting.active(noon.later(24)))
+        assertFalse(waiting.active(noon.later(25)))
+        assertFalse(waiting.reconcile(noon.later(25)).active(noon.later(25)))
     }
     @Test fun strictCannotReduceMode() {
         val blocked = strict.copy(settings=SettingsData(modes=mapOf("app" to LockAction.BLOCK)))
@@ -70,7 +72,7 @@ class FocusPrefsReliabilityTest {
         val monday = allDay.copy(daysOfWeekMask=1,startMinute=600,endMinute=900)
         val config = SettingsData(windows=listOf(monday),cooldown=5)
         val waiting = strict.copy(settings=config).start(noon,"").recover(noon).reconcile(noon.later(16))
-        assertTrue(waiting.active(noon))
+        assertTrue(waiting.active(noon.later(16)))
         val reboot = noon.later(28).copy(boot=8,elapsed=1000)
         val cooling = waiting.reconcile(reboot).requestUnlock(reboot)
         assertTrue(cooling.runtime.strict)
@@ -103,5 +105,82 @@ class FocusPrefsReliabilityTest {
         assertTrue(UninstallProtection.warning(running,noon).contains("locked focus"))
         assertTrue(UninstallProtection.warning(scheduled,noon).contains("study hours"))
         assertFalse(UninstallProtection.warning(running,noon.later(26)).contains("locked focus"))
+    }
+
+    @Test fun expiryReadsArePureAndIndependent() {
+        val s = enabled.copy(settings = SettingsData(lockWork=false, autoBreak=true,
+            modes=mapOf("a" to LockAction.BLOCK))).start(noon,"").pauseBanking(noon)
+        assertTrue(s.protectingAccess(noon))
+        assertFalse(s.locked(noon))
+        assertFalse(s.protectingAccess(noon.later(25)))
+        assertNotNull(s.runtime.session)
+        assertFalse(s.runtime.session!!.rest)
+        assertTrue(s.days.isEmpty())
+        assertFalse(s.reconcile(noon.later(25)).protectingAccess(noon.later(25)))
+        assertFalse(scheduled.copy(settings=scheduled.settings.copy(master=false)).active(noon))
+    }
+
+    @Test fun malformedRecoveryCannotSuspendSchedules() {
+        val pending = scheduled.recover(noon)
+        for (bad in listOf(noon.after(16), noon.after(-1), noon.after(0),
+            noon.after(10).copy(wall=0), noon.after(10).copy(started=noon.elapsed+1))) {
+            val invalid = pending.copy(runtime=pending.runtime.copy(recovering=bad))
+            assertTrue(invalid.invalidDeadline(noon))
+            val repaired = invalid.reconcile(noon)
+            assertNull(repaired.runtime.recovering)
+            assertEquals(scheduled.settings, repaired.settings)
+            assertTrue(repaired.active(noon))
+        }
+    }
+
+    @Test fun recoveryReviewDoesNotGrowOrRestart() {
+        val first = allDay.copy(endMinute=721)
+        val state = enabled.copy(settings=SettingsData(windows=listOf(first))).recover(noon)
+        val later = state.reconcile(noon.later(2))
+        val second = allDay.copy(id="second")
+        val added = later.changeSettings(later.settings.copy(windows=listOf(first,second)),noon.later(2))
+        val done = added.reconcile(noon.later(15))
+        assertEquals(listOf(first.copy(enabled=false),second),done.settings.windows)
+        val next = done.recover(noon.later(15))
+        assertSame(next,next.cancelRecovery(state.runtime.recoveryReview!!.id))
+        assertSame(next,next.recover(noon.later(16)))
+        assertEquals(state.runtime.recoveryReview!!.id,later.runtime.recoveryReview!!.id)
+    }
+
+    @Test fun overlappingWaitsFinishAtLatestDeadline() {
+        val setup = strict.copy(settings = scheduled.settings.copy(cooldown=5))
+        val pending = setup.start(noon,"").recover(noon).requestUnlock(noon.later(12))
+        val wait = pending.reconcile(noon.later(15))
+        assertEquals(0L,wait.runtime.recovering!!.duration)
+        assertTrue(wait.runtime.recoveryReview!!.waited)
+        assertTrue(wait.modes(noon.later(17)).fixed)
+        assertFalse(wait.protectingAccess(noon.later(25)))
+        val stopped = scheduled.copy(settings=scheduled.settings.copy(lockWork=false)).start(noon,"").recover(noon)
+            .reconcile(noon.later(15))
+        assertFalse(stopped.active(noon.later(15)))
+        assertTrue(stopped.protectingAccess(noon.later(15)))
+    }
+
+    @Test fun staleCancelDoesNotCancelNewUnlock() {
+        val first = strict.requestUnlock(noon)
+        val oldId = first.runtime.unlockId!!
+        val replacement = first.cancelUnlock(oldId).requestUnlock(noon)
+        assertSame(replacement, replacement.cancelUnlock(oldId))
+    }
+
+    @Test fun extendingReviewKeepsElapsedWaitAndExpiresPreviousConsent() {
+        val first = scheduled.recover(noon)
+        val changed = first.copy(settings = first.settings.copy(windows=listOf(allDay,allDay.copy(id="new"))))
+        val id = first.runtime.recoveryReview!!.id
+        assertSame(changed,changed.extendRecovery(id,first.settings.windows))
+        val extended = changed.reconcile(noon.later(11)).extendRecovery(id,changed.settings.windows)
+        assertSame(extended,extended.cancelRecovery(id))
+        assertTrue(extended.reconcile(noon.later(15)).settings.windows.none { it.enabled })
+    }
+
+    @Test fun workCannotGainTimeFromRebootAfterCheckpoint() {
+        val saved = running.reconcile(noon.later(20))
+        val reboot = noon.copy(boot=noon.boot+1,elapsed=0)
+        assertEquals(300000L,saved.modes(reboot).work!!.timer.remaining(reboot))
     }
 }

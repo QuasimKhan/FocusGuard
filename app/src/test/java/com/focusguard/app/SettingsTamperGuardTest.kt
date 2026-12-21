@@ -18,4 +18,18 @@ class SettingsTamperGuardTest {
     @Test fun privateDnsDisabled() = assertFalse(match("com.android.settings.network.PrivateDnsSettings"))
     @Test fun privateDnsEnabled() = assertTrue(SettingsTamperGuard.matches(visit.copy(activity="com.android.settings.network.PrivateDnsSettings"),
         strict.copy(settings=SettingsData(web=true)),false))
+
+    @Test fun activitySignalsCannotIdentifyAnAppInfoTarget() {
+        val modes = listOf(strict, strict.requestUnlock(noon), enabled.start(noon, ""),
+            enabled.copy(settings = SettingsData(windows = listOf(allDay))))
+        for (state in modes) for (repair in listOf(false, true)) {
+            for (activity in listOf("", "Settings", "com.android.settings.SubSettings",
+                "com.android.settings.applications.InstalledAppDetails", "FocusGuard",
+                "com.focusguard.app", "com.focusguard.app.other")) {
+                assertFalse(SettingsTamperGuard.matches(visit.copy(activity = activity), state, repair))
+            }
+            assertFalse(SettingsTamperGuard.matches(visit.copy(pkg = "com.android.settings.other"), state, repair))
+        }
+    }
+
 }
