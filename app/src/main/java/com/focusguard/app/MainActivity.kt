@@ -50,6 +50,8 @@ import androidx.lifecycle.repeatOnLifecycle
 class MainActivity : ComponentActivity() {
     private var link by mutableStateOf<Route?>(null)
     private var audit by mutableStateOf(PermissionAudit(adminKnown = false))
+    private var mandatoryUpdate by mutableStateOf<ReleaseUpdate?>(null)
+    private val installedVersion by lazy { UpdateChecker.getInstalledVersion(applicationContext) }
     private val invalidate = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             LaunchableAppInventory.invalidate()
@@ -72,6 +74,7 @@ class MainActivity : ComponentActivity() {
             // Package changes may have occurred with no activity registered.
             LaunchableAppInventory.invalidate()
         }
+        mandatoryUpdate = UpdateChecker.getPendingUpdate(applicationContext, installedVersion)
         lifecycleScope.launch(Dispatchers.IO) { FocusNotifier.initializeChannels(applicationContext) }
         ContextCompat.registerReceiver(this,invalidate,IntentFilter().apply {
             listOf(Intent.ACTION_PACKAGE_ADDED,Intent.ACTION_PACKAGE_CHANGED,Intent.ACTION_PACKAGE_REMOVED)
@@ -97,6 +100,19 @@ class MainActivity : ComponentActivity() {
                 }
                 repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     launch { repo.refreshEligibility() }
+                    launch(Dispatchers.IO) {
+                        val cached = UpdateChecker.getPendingUpdate(applicationContext, installedVersion)
+                        mandatoryUpdate = cached
+                        val result = UpdateChecker.checkForUpdate(applicationContext, force = false, installedVersion = installedVersion)
+                        when (result) {
+                            is UpdateCheckResult.UpdateAvailable -> {
+                                mandatoryUpdate = result.update
+                                FocusNotifier.update(applicationContext, result.update.latestTag)
+                            }
+                            is UpdateCheckResult.UpToDate -> mandatoryUpdate = null
+                            is UpdateCheckResult.Error -> Unit
+                        }
+                    }
                     while (isActive) {
                         val previous = audit
                         audit = withContext(Dispatchers.IO) { PermissionAudit.read(applicationContext) }
@@ -122,15 +138,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val value = state
+                val blockingUpdate = mandatoryUpdate
                 Surface(Modifier.fillMaxSize(),color = colors.background) {
-                    Box(Modifier.safeDrawingPadding().imePadding(),contentAlignment = Alignment.TopCenter) {
-                        when {
-                            value == null && error != null -> Button({ repo.initialize() }) { Text("$error Retry") }
-                            value == null -> CircularProgressIndicator()
-                            !value.runtime.ready -> Setup(value,audit)
-                            else -> Dashboard(value,audit,route) { route = it }
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding(),contentAlignment = Alignment.TopCenter) {
+                            when {
+                                value == null && error != null -> Button({ repo.initialize() }) { Text("$error Retry") }
+                                value == null -> CircularProgressIndicator()
+                                !value.runtime.ready -> Setup(value,audit)
+                                else -> Dashboard(value,audit,route) { route = it }
+                            }
+                            SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
                         }
-                        SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
+                        if (blockingUpdate != null) {
+                            ForceUpdateOverlay(
+                                update = blockingUpdate,
+                                currentVersion = installedVersion
+                            )
+                        }
                     }
                 }
             }
